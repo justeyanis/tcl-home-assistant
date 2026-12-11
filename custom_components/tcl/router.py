@@ -976,9 +976,10 @@ def build_daily_graph(zip_path: str, service_day: date) -> DailyTransitGraph:
         patterns: list[RoutePattern] = []
         station_patterns: list[list[tuple[int, int]]] = [[] for _ in stations]
 
-        for p_idx, ((rid, stops_tuple), p_trips) in enumerate(pattern_map.items()):
+        for (rid, stops_tuple), p_trips in pattern_map.items():
             if not p_trips:
                 continue
+            p_idx = len(patterns)
             p_trips.sort(key=lambda t: t[0][0])
             # Construit une colonne de départs triée par arrêt pour bisect_left O(log T)
             n_pos = len(stops_tuple)

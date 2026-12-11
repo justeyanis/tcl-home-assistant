@@ -758,7 +758,7 @@ class TestManifestAndTranslations(unittest.TestCase):
         base = ROOT / "custom_components" / "tcl"
         manifest = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["domain"], "tcl")
-        self.assertEqual(manifest["version"], "4.0.0")
+        self.assertEqual(manifest["version"], "4.0.1")
         # hassfest exige : domain, name, puis ordre alphabétique
         keys = list(manifest.keys())
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -914,12 +914,15 @@ class TestTransitRouterAndRouteEntities(unittest.IsolatedAsyncioTestCase):
             zf.writestr(
                 "calendar.txt",
                 "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
-                f"ALL,1,1,1,1,1,1,1,{start},{end}\n",
+                f"ALL,1,1,1,1,1,1,1,{start},{end}\n"
+                f"YEST_ONLY,1,1,1,1,1,1,1,{start},{(day.date() - timedelta(days=1)).strftime('%Y%m%d')}\n",
             )
-            # 3 courses B (14:20, 14:30, 14:40) et 3 courses D (14:31, 14:41, 14:51)
+            # Inclut une course YEST_ONLY diurne (<24h) -> crée un bucket vide dans pattern_map
+            # (test de non-régression pour IndexError sur patterns[p_idx])
             zf.writestr(
                 "trips.txt",
                 "route_id,service_id,trip_id,trip_headsign\n"
+                "RB,YEST_ONLY,OLD1,Charpennes\n"
                 "RB,ALL,B1,Charpennes\n"
                 "RB,ALL,B2,Charpennes\n"
                 "RB,ALL,B3,Charpennes\n"
@@ -930,6 +933,8 @@ class TestTransitRouterAndRouteEntities(unittest.IsolatedAsyncioTestCase):
             zf.writestr(
                 "stop_times.txt",
                 "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+                "OLD1,10:00:00,10:00:00,S_DEB,1\n"
+                "OLD1,10:05:00,10:05:00,S_BEL,2\n"
                 "B1,14:20:00,14:20:00,S_DEB,1\n"
                 "B1,14:27:00,14:27:00,S_SAX_B,2\n"
                 "B1,14:33:00,14:33:00,S_PD,3\n"

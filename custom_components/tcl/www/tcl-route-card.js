@@ -12,7 +12,7 @@
 
 "use strict";
 
-const ROUTE_CARD_VERSION = "4.0.0";
+const ROUTE_CARD_VERSION = "4.0.1";
 console.info(
   `%c TCL-ROUTE-CARD %c v${ROUTE_CARD_VERSION} `,
   "background:#0075BC;color:#fff;font-weight:700;border-radius:3px 0 0 3px",
