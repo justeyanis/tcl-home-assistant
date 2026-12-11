@@ -13,7 +13,7 @@
 
 "use strict";
 
-const ROUTE_CARD_VERSION = "4.0.2";
+const ROUTE_CARD_VERSION = "4.0.3";
 console.info(
   `%c TCL-ROUTE-CARD %c v${ROUTE_CARD_VERSION} `,
   "background:#E2001A;color:#fff;font-weight:700;border-radius:3px 0 0 3px",
@@ -141,6 +141,7 @@ class TclRouteCard extends HTMLElement {
     this._selectedEntityId = null;
     this._offsetMin = 0;
     this._selectedAltIdx = 0;
+    this._viewingDirect = false;
     this._customResult = null;
     this._customKey = null;
     this._loadingCustom = false;
@@ -149,6 +150,21 @@ class TclRouteCard extends HTMLElement {
     this._refreshing = false;
     this._raf = null;
     this._planDeb = null;
+    this._tickTimer = null;
+    this._onVis = () => {
+      if (document.hidden) {
+        clearInterval(this._tickTimer);
+        this._tickTimer = null;
+      } else {
+        this._startTick();
+        this._scheduleRender();
+      }
+    };
+  }
+
+  _startTick() {
+    if (this._tickTimer || (typeof document !== "undefined" && document.hidden)) return;
+    this._tickTimer = setInterval(() => this._scheduleRender(), 15000);
   }
 
   setConfig(config) {
@@ -173,10 +189,15 @@ class TclRouteCard extends HTMLElement {
   connectedCallback() {
     ensureInterFont();
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    document.addEventListener("visibilitychange", this._onVis);
+    this._startTick();
     this._scheduleRender();
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onVis);
+    clearInterval(this._tickTimer);
+    this._tickTimer = null;
     if (this._raf) cancelAnimationFrame(this._raf);
     clearTimeout(this._planDeb);
   }
@@ -253,18 +274,80 @@ class TclRouteCard extends HTMLElement {
     );
   }
 
-  _resolveView(entity) {
+  _isCatchableNow(journey, walkOriginMin, nowMs) {
+    if (!journey) return false;
+    const firstLeg = (journey.etapes || []).find((e) => e.type === "transit");
+    if (firstLeg?.heure_depart) {
+      const depMs = new Date(firstLeg.heure_depart).getTime();
+      if (!Number.isNaN(depMs)) {
+        const minWalkMs = Math.max(0, Number(walkOriginMin) || 0) * 60000;
+        // Tolérance de 20 s pour éviter un basculement trop brusque à la seconde
+        if (depMs < nowMs + minWalkMs - 20000) return false;
+      }
+    }
+    if (journey.depart_conseille) {
+      const leaveMs = new Date(journey.depart_conseille).getTime();
+      if (!Number.isNaN(leaveMs) && leaveMs < nowMs - 20000) return false;
+    }
+    return true;
+  }
+
+  _firstTransitDepartureMs(journey) {
+    const leg = (journey?.etapes || []).find((e) => e.type === "transit");
+    if (!leg?.heure_depart) return null;
+    const ms = new Date(leg.heure_depart).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+
+  _resolveView(entity, nowMs = Date.now()) {
     const attrs = entity.attributes || {};
     const itineraries = attrs.itineraires || [];
     const scenarios = attrs.scenarios || [];
+    const walkOrigin = Number(attrs.marche_depart) || 0;
     const offset = this._offsetMin;
 
     if (offset === 0) {
-      const idx = Math.min(this._selectedAltIdx, Math.max(0, itineraries.length - 1));
+      // Filtre côté client les trajets dont le départ conseillé est désormais dépassé
+      const catchable = [];
+      let missedDirect = null;
+      for (const it of itineraries) {
+        if (this._isCatchableNow(it, walkOrigin, nowMs)) {
+          catchable.push(it);
+        } else if (!missedDirect) {
+          const depMs = this._firstTransitDepartureMs(it);
+          if (depMs && depMs > nowMs + 30000) missedDirect = it;
+        }
+      }
+      const list = catchable.length ? catchable : itineraries;
+
+      // Prochain départ direct depuis la station (si plus tôt que le trajet réaliste)
+      let directStation = attrs.prochain_direct || missedDirect || null;
+      if (directStation) {
+        const dMs = this._firstTransitDepartureMs(directStation);
+        const rMs = this._firstTransitDepartureMs(list[0]);
+        if (!dMs || dMs <= nowMs + 30000 || (rMs && dMs >= rMs)) {
+          directStation = null;
+        }
+      }
+
+      if (this._viewingDirect && directStation) {
+        return {
+          journey: directStation,
+          alternatives: list,
+          selectedIdx: -1,
+          directStation,
+          viewingDirect: true,
+          source: "direct",
+        };
+      }
+
+      const idx = Math.min(this._selectedAltIdx, Math.max(0, list.length - 1));
       return {
-        journey: itineraries[idx] || null,
-        alternatives: itineraries,
+        journey: list[idx] || null,
+        alternatives: list,
         selectedIdx: idx,
+        directStation,
+        viewingDirect: false,
         source: "cached",
       };
     }
@@ -275,6 +358,8 @@ class TclRouteCard extends HTMLElement {
         journey: exactScenario,
         alternatives: [],
         selectedIdx: 0,
+        directStation: null,
+        viewingDirect: false,
         source: "scenario",
       };
     }
@@ -287,6 +372,8 @@ class TclRouteCard extends HTMLElement {
         journey: list[idx] || null,
         alternatives: list,
         selectedIdx: idx,
+        directStation: null,
+        viewingDirect: false,
         source: "live",
       };
     }
@@ -303,6 +390,8 @@ class TclRouteCard extends HTMLElement {
       journey: nearest || itineraries[0] || null,
       alternatives: [],
       selectedIdx: 0,
+      directStation: null,
+      viewingDirect: false,
       source: "pending",
     };
   }
@@ -476,10 +565,19 @@ class TclRouteCard extends HTMLElement {
         : "";
 
       let leaveLine = "";
-      if (this._offsetMin === 0) {
+      const walkOrigin = Number(attrs.marche_depart) || 0;
+      if (view.viewingDirect) {
+        const depMs = this._firstTransitDepartureMs(j);
+        const inMin = depMs ? Math.max(0, Math.floor((depMs - Date.now()) / 60000)) : 0;
+        leaveLine = `<span class="direct-warn">Départ direct station dans ${inMin} min</span> <span class="muted">(trop juste avec ${walkOrigin} min de marche)</span>`;
+      } else if (this._offsetMin === 0) {
+        const leaveMs = j.depart_conseille ? new Date(j.depart_conseille).getTime() : NaN;
+        const liveWait = Number.isNaN(leaveMs)
+          ? j.attente_min
+          : Math.max(0, Math.round((leaveMs - Date.now()) / 60000));
         leaveLine =
-          j.attente_min > 0
-            ? `Départ conseillé <b>${leaveStr}</b> <span class="muted">· dans ${j.attente_min} min</span>`
+          liveWait > 0
+            ? `Départ conseillé <b>${leaveStr}</b> <span class="muted">· dans ${liveWait} min</span>`
             : `<span class="leave-now">Partir maintenant</span> <span class="muted">(${leaveStr})</span>`;
       } else {
         leaveLine = `Départ <b>${reqStr}</b> <span class="muted">(${rFormatOffset(this._offsetMin)})</span> · conseillé <b>${leaveStr}</b>`;
@@ -502,6 +600,24 @@ class TclRouteCard extends HTMLElement {
         ? `<div class="chain">${chainParts.join('<span class="chain-sep">›</span>')}</div>`
         : "";
 
+      let directNoticeHtml = "";
+      if (view.directStation) {
+        const ds = view.directStation;
+        const dMs = this._firstTransitDepartureMs(ds);
+        const inMin = dMs ? Math.max(0, Math.floor((dMs - Date.now()) / 60000)) : 0;
+        const dLeg = (ds.etapes || []).find((e) => e.type === "transit");
+        const dTime = dLeg?.heure_depart ? rHhmm(dLeg.heure_depart) : rHhmm(ds.depart_conseille);
+        if (view.viewingDirect) {
+          directNoticeHtml = `<button type="button" class="direct-bar active">
+            <span>Affichage sans temps de marche · <b>Revenir au trajet réaliste</b></span>
+          </button>`;
+        } else {
+          directNoticeHtml = `<button type="button" class="direct-bar">
+            <span>Départ plus tôt à la station : <b>${dTime}</b> (dans ${inMin} min → arrivée ${rHhmm(ds.arrivee)})</span>
+          </button>`;
+        }
+      }
+
       heroHtml = `
         <div class="hero">
           <div class="hero-main">
@@ -518,7 +634,8 @@ class TclRouteCard extends HTMLElement {
             <div class="transfers">${transfersLbl}</div>
           </div>
         </div>
-        ${chainHtml}`;
+        ${chainHtml}
+        ${directNoticeHtml}`;
     }
 
     // Barre « Si je pars... »
@@ -693,19 +810,31 @@ class TclRouteCard extends HTMLElement {
       });
     });
     root.querySelectorAll(".opill").forEach((btn) => {
-      btn.addEventListener("click", () => this._setOffset(Number(btn.dataset.off)));
+      btn.addEventListener("click", () => {
+        this._viewingDirect = false;
+        this._setOffset(Number(btn.dataset.off));
+      });
+    });
+    root.querySelector(".direct-bar")?.addEventListener("click", () => {
+      this._viewingDirect = !this._viewingDirect;
+      this._scheduleRender();
     });
     root.querySelectorAll(".step-btn").forEach((btn) => {
-      btn.addEventListener("click", () =>
-        this._setOffset(this._offsetMin + Number(btn.dataset.delta))
-      );
+      btn.addEventListener("click", () => {
+        this._viewingDirect = false;
+        this._setOffset(this._offsetMin + Number(btn.dataset.delta));
+      });
     });
     const slider = root.querySelector(".offset-slider");
     if (slider) {
-      slider.addEventListener("input", () => this._setOffset(Number(slider.value)));
+      slider.addEventListener("input", () => {
+        this._viewingDirect = false;
+        this._setOffset(Number(slider.value));
+      });
     }
     root.querySelectorAll(".alt-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this._viewingDirect = false;
         this._selectedAltIdx = Number(btn.dataset.alt) || 0;
         this._scheduleRender();
       });
@@ -889,6 +1018,38 @@ const ROUTE_CSS = `
     color: var(--success-color, #15803d);
     font-weight: 700;
     font-size: 12px;
+  }
+  .direct-warn {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--warning-color, #d97706) 16%, transparent);
+    color: var(--warning-color, #b45309);
+    font-weight: 700;
+    font-size: 12px;
+  }
+  .direct-bar {
+    display: flex;
+    align-items: center;
+    width: calc(100% - 32px);
+    margin: 0 16px 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px dashed var(--tcl-border);
+    background: var(--tcl-surface);
+    color: var(--tcl-muted);
+    font: 500 11.5px/1.3 var(--tcl-font);
+    text-align: left;
+    cursor: pointer;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .direct-bar:hover { background: var(--tcl-surface-hover); color: var(--tcl-ink); }
+  .direct-bar b { color: var(--tcl-ink); font-weight: 600; }
+  .direct-bar.active {
+    border-style: solid;
+    border-color: var(--tcl-accent);
+    background: color-mix(in srgb, var(--tcl-accent) 10%, transparent);
+    color: var(--tcl-ink);
   }
 
   .hero-meta {

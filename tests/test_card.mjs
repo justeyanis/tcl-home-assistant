@@ -183,6 +183,7 @@ test("tcl-route-card registers, matches manifest version, and resolves offsets",
   const card = new RouteCard();
   card.setConfig({ entities: ["sensor.tcl_trajet_bureau_arrivee_estimee"] });
 
+  const nowMs = new Date("2026-12-11T14:15:00+01:00").getTime();
   const entity = {
     entity_id: "sensor.tcl_trajet_bureau_arrivee_estimee",
     state: "2026-12-11T14:37:00+01:00",
@@ -191,26 +192,42 @@ test("tcl-route-card registers, matches manifest version, and resolves offsets",
       nom: "Maison → Bureau",
       depart: "Debourg",
       arrivee_station: "Bellecour",
+      marche_depart: 6,
       pret: true,
       itineraires: [
-        { arrivee: "2026-12-11T14:37:00+01:00", duree_min: 22, lignes: ["B", "D"], etapes: [] },
-        { arrivee: "2026-12-11T14:47:00+01:00", duree_min: 22, lignes: ["B", "D"], etapes: [] },
+        {
+          // Départ station à 14:19 (dans 4 min) -> trop juste pour 6 min de marche !
+          depart_conseille: "2026-12-11T14:13:00+01:00",
+          arrivee: "2026-12-11T14:37:00+01:00",
+          duree_min: 22,
+          lignes: ["B", "D"],
+          etapes: [{ type: "transit", ligne: "B", heure_depart: "2026-12-11T14:19:00+01:00" }],
+        },
+        {
+          // Départ station à 14:25 (dans 10 min) -> réaliste avec 6 min de marche !
+          depart_conseille: "2026-12-11T14:19:00+01:00",
+          arrivee: "2026-12-11T14:47:00+01:00",
+          duree_min: 22,
+          lignes: ["B", "D"],
+          etapes: [{ type: "transit", ligne: "B", heure_depart: "2026-12-11T14:25:00+01:00" }],
+        },
       ],
       scenarios: [
-        { offset_min: 0, arrivee: "2026-12-11T14:37:00+01:00", duree_min: 22 },
+        { offset_min: 0, arrivee: "2026-12-11T14:47:00+01:00", duree_min: 22 },
         { offset_min: 15, arrivee: "2026-12-11T14:52:00+01:00", duree_min: 22 },
       ],
     },
   };
 
-  // Départ maintenant -> utilise itineraires[0]
-  const v0 = card._resolveView(entity);
+  // Départ maintenant : doit promouvoir le trajet réaliste (14:47) et proposer 14:19 en directStation
+  const v0 = card._resolveView(entity, nowMs);
   assert.equal(v0.source, "cached");
-  assert.equal(v0.journey.arrivee, "2026-12-11T14:37:00+01:00");
+  assert.equal(v0.journey.arrivee, "2026-12-11T14:47:00+01:00");
+  assert.equal(v0.directStation.arrivee, "2026-12-11T14:37:00+01:00");
 
   // Départ +15 min -> scénario pré-calculé instantané
   card._offsetMin = 15;
-  const v15 = card._resolveView(entity);
+  const v15 = card._resolveView(entity, nowMs);
   assert.equal(v15.source, "scenario");
   assert.equal(v15.journey.arrivee, "2026-12-11T14:52:00+01:00");
 });

@@ -758,7 +758,7 @@ class TestManifestAndTranslations(unittest.TestCase):
         base = ROOT / "custom_components" / "tcl"
         manifest = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["domain"], "tcl")
-        self.assertEqual(manifest["version"], "4.0.2")
+        self.assertEqual(manifest["version"], "4.0.3")
         # hassfest exige : domain, name, puis ordre alphabétique
         keys = list(manifest.keys())
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -978,18 +978,38 @@ class TestTransitRouterAndRouteEntities(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(j0["lignes"], ["B", "D"])
             self.assertEqual(j0["correspondances"], 1)
             self.assertEqual(datetime.fromisoformat(j0["arrivee"]).strftime("%H:%M"), "14:37")
-            # Départ conseillé = 14:20 - 3 min = 14:17
+            # Départ conseillé = 14:20 - 3 min - 30 s (marge montée) = 14:16:30
             self.assertEqual(
-                datetime.fromisoformat(j0["depart_conseille"]).strftime("%H:%M"), "14:17"
+                datetime.fromisoformat(j0["depart_conseille"]).strftime("%H:%M:%S"),
+                "14:16:30",
             )
             self.assertEqual(j0["attente_min"], 2)
 
-            # Scénarios : +0 min (attrape B1 -> 14:37) vs +5 min (14:20 > 14:17 -> attrape B2 -> 14:47)
+            # Cas concret : 6 min de marche à 14:16 -> ne doit PAS prendre B1 (14:20, dans 4 min)
+            # mais bien B2 (14:30, réaliste) !
+            walk6 = graph.plan_journeys(
+                "Debourg",
+                "Bellecour",
+                datetime(2026, 12, 11, 14, 16, 0, tzinfo=TZ_PARIS),
+                walk_origin_min=6,
+                walk_dest_min=2,
+                count=2,
+            )
+            self.assertEqual(len(walk6), 2)
+            leg0 = next(e for e in walk6[0]["etapes"] if e["type"] == "transit")
+            self.assertEqual(
+                datetime.fromisoformat(leg0["heure_depart"]).strftime("%H:%M"), "14:30"
+            )
+            self.assertEqual(
+                datetime.fromisoformat(walk6[0]["arrivee"]).strftime("%H:%M"), "14:47"
+            )
+
+            # Scénarios : +0 min (attrape B1 -> 14:37) vs +5 min (14:20 > 14:16:30 -> attrape B2 -> 14:47)
             scenarios = graph.compute_scenarios(
                 "Debourg",
                 "Bellecour",
                 query_dt,
-                offsets=(0, 2, 5, 15),
+                offsets=(0, 1, 5, 15),
                 walk_origin_min=3,
                 walk_dest_min=2,
             )
@@ -997,9 +1017,9 @@ class TestTransitRouterAndRouteEntities(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 datetime.fromisoformat(by_off[0]["arrivee"]).strftime("%H:%M"), "14:37"
             )
-            # +2 min (14:17) attrape encore exactement B1 -> réutilisation sans recalcul
+            # +1 min (14:16 <= 14:16:30) attrape encore exactement B1 -> réutilisation sans recalcul
             self.assertEqual(
-                datetime.fromisoformat(by_off[2]["arrivee"]).strftime("%H:%M"), "14:37"
+                datetime.fromisoformat(by_off[1]["arrivee"]).strftime("%H:%M"), "14:37"
             )
             # +5 min (14:20) rate B1 et prend B2 -> arrive 14:47
             self.assertEqual(
@@ -1080,6 +1100,94 @@ class TestTransitRouterAndRouteEntities(unittest.IsolatedAsyncioTestCase):
         diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         self.assertEqual(diag["coordinator"]["type"], "route")
         self.assertEqual(diag["entry"]["data"][const.CONF_PASSWORD], "**REDACTED**")
+
+    async def test_realtime_overlay_ignores_uncatchable_departure(self):
+        """Ne jamais écraser un départ réaliste par un bus temps réel dans 4 min si 6 min de marche."""
+        hass = HomeAssistant()
+        now = datetime.now(TZ_PARIS)
+        in_4_min = (now + timedelta(minutes=4)).isoformat()
+        in_8_min = (now + timedelta(minutes=8)).isoformat()
+        arr_20_min = (now + timedelta(minutes=20)).isoformat()
+
+        class FakeRouter:
+            status = {"ready": True}
+
+            def async_schedule_warmup(self):
+                pass
+
+            async def async_compute_route_snapshot(self, origin, dest, **kw):
+                return {
+                    "ready": True,
+                    "origine_resolue": origin,
+                    "destination_resolue": dest,
+                    "itineraires": [
+                        {
+                            "depart_demande": now.isoformat(),
+                            "depart_conseille": (now + timedelta(minutes=2)).isoformat(),
+                            "arrivee": arr_20_min,
+                            "duree_min": 20,
+                            "trajet_min": 18,
+                            "attente_min": 2,
+                            "correspondances": 0,
+                            "lignes": ["B"],
+                            "temps_reel": False,
+                            "retard": None,
+                            "etapes": [
+                                {"type": "walk", "depart": "Départ", "arrivee": "Debourg", "duree_min": 6},
+                                {
+                                    "type": "transit",
+                                    "ligne": "B",
+                                    "direction": "Charpennes",
+                                    "depart": "Debourg",
+                                    "arrivee": "Bellecour",
+                                    "heure_depart": in_8_min,
+                                    "heure_arrivee": arr_20_min,
+                                    "duree_min": 12,
+                                    "arrets": 4,
+                                    "temps_reel": False,
+                                    "retard": None,
+                                },
+                            ],
+                        }
+                    ],
+                    "prochain_direct": None,
+                    "scenarios": [],
+                }
+
+        class FakeClient:
+            async def async_get_stop_ids_for_station(self, stop_name, line):
+                return ["1234"]
+
+            async def async_get_departures(self, stop_ids, line, direction):
+                # Renvoie un bus dans 4 min (inatteignable avec 6 min de marche !)
+                return [
+                    {
+                        "ligne": "B",
+                        "destination": "Charpennes",
+                        "delai": 4,
+                        "heure": in_4_min,
+                        "temps_reel": True,
+                    }
+                ]
+
+            async def async_get_alerts(self, line):
+                return []
+
+        entry = ConfigEntry(
+            entry_id="route_rt",
+            data={
+                const.CONF_ENTRY_TYPE: const.ENTRY_TYPE_ROUTE,
+                const.CONF_ORIGIN: "Debourg",
+                const.CONF_DESTINATION: "Bellecour",
+                const.CONF_WALK_ORIGIN: 6,
+            },
+            options={const.CONF_ALERTS: False},
+        )
+        coord = coordinator.TCLRouteCoordinator(hass, entry, FakeClient(), FakeRouter())
+        await coord.async_config_entry_first_refresh()
+        leg = coord.data["itineraires"][0]["etapes"][1]
+        # L'horaire réaliste (in_8_min) ne doit PAS avoir été remplacé par in_4_min !
+        self.assertEqual(leg["heure_depart"], in_8_min)
 
 
 if __name__ == "__main__":

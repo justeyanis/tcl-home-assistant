@@ -39,6 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Paramètres de routage piéton / correspondances
 TRANSFER_SAME_STATION_S = 180  # 3 min de changement de quai dans la même station
+BOARDING_BUFFER_S = 30  # marge de montée au quai quand marche au départ > 0
 MAX_WALK_TRANSFER_M = 400  # correspondance à pied entre stations voisines
 MAX_DIRECT_WALK_M = 1200  # trajet 100 % à pied si stations très proches
 WALK_SPEED_MPS = 1.2  # ~4,3 km/h (réaliste en ville avec feux)
@@ -350,6 +351,8 @@ class DailyTransitGraph:
         """Calcule l'itinéraire optimal pour un instant de départ donné."""
         walk_origin_s = max(0, walk_origin_min) * 60
         walk_dest_s = max(0, walk_dest_min) * 60
+        # Petite marge de sécurité (30 s) quand on arrive à pied au quai
+        board_margin_s = BOARDING_BUFFER_S if walk_origin_s > 0 else 0
 
         # Cas particulier : même station ou très proche à pied
         if origin.idx == dest.idx:
@@ -372,7 +375,10 @@ class DailyTransitGraph:
             }
 
         res = self._run_raptor(
-            origin.idx, dest.idx, depart_sec + walk_origin_s, max_transfers
+            origin.idx,
+            dest.idx,
+            depart_sec + walk_origin_s + board_margin_s,
+            max_transfers,
         )
 
         # Alternative 100 % à pied si les deux stations sont à moins de 1,2 km
@@ -436,7 +442,8 @@ class DailyTransitGraph:
                 if st[0] == "walk":
                     initial_walk_s += st[2]
             leave_sec = max(
-                depart_sec, first_transit_dep_sec - walk_origin_s - initial_walk_s
+                depart_sec,
+                first_transit_dep_sec - walk_origin_s - initial_walk_s - board_margin_s,
             )
         else:
             leave_sec = depart_sec
@@ -1183,9 +1190,41 @@ class TCLTransitRouter:
                 walk_dest_min,
                 max_transfers,
             )
+            # Si un temps de marche au départ est configuré, calcule aussi le
+            # prochain départ direct depuis la station (sans marche), uniquement
+            # s'il part plus tôt que le premier itinéraire réaliste.
+            prochain_direct = None
+            if walk_origin_min > 0:
+                direct_list = graph.plan_journeys(
+                    orig_node.name,
+                    dest_node.name,
+                    now,
+                    walk_origin_min=0,
+                    walk_dest_min=walk_dest_min,
+                    max_transfers=max_transfers,
+                    count=1,
+                )
+                if direct_list:
+                    cand = strip_internal_fields(direct_list[0])
+                    first_real_dep = None
+                    if journeys:
+                        leg0 = next(
+                            (e for e in journeys[0].get("etapes", []) if e.get("type") == "transit"),
+                            None,
+                        )
+                        first_real_dep = leg0.get("heure_depart") if leg0 else None
+                    cand_leg0 = next(
+                        (e for e in cand.get("etapes", []) if e.get("type") == "transit"),
+                        None,
+                    )
+                    cand_dep = cand_leg0.get("heure_depart") if cand_leg0 else None
+                    if cand_dep and (not first_real_dep or cand_dep < first_real_dep):
+                        prochain_direct = cand
+
             return {
                 "ready": True,
                 "itineraires": journeys,
+                "prochain_direct": prochain_direct,
                 "scenarios": scenarios,
                 "origine_resolue": orig_node.name,
                 "destination_resolue": dest_node.name,

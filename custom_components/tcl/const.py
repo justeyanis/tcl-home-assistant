@@ -42,7 +42,7 @@ MODE_BUS = "bus"
 MODES = [MODE_METRO, MODE_FUNICULAIRE, MODE_TRAM, MODE_BUS]
 
 DEFAULT_SCAN_INTERVAL = 60  # secondes
-DEFAULT_ROUTE_SCAN_INTERVAL = 120  # secondes (itinéraires)
+DEFAULT_ROUTE_SCAN_INTERVAL = 60  # secondes (itinéraires)
 DEFAULT_DEPARTURE_COUNT = 3  # nombre de sensors "Départ #N" par défaut
 DEFAULT_WALK_TIME = 0  # minutes (0 = désactivé)
 DEFAULT_MAX_TRANSFERS = 3

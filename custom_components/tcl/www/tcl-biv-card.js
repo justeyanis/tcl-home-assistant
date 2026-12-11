@@ -24,7 +24,7 @@
 
 "use strict";
 
-const CARD_VERSION = "4.0.2";
+const CARD_VERSION = "4.0.3";
 console.info(
   `%c TCL-BIV-CARD %c v${CARD_VERSION} `,
   "background:#F8C300;color:#111;font-weight:700;border-radius:3px 0 0 3px",

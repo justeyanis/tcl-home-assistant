@@ -304,18 +304,22 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
         await self.async_request_refresh()
 
     async def _async_enrich_first_leg_realtime(
-        self, journeys: list[dict]
+        self, snapshot: dict
     ) -> None:
-        """Enrichit la 1re étape transport du prochain itinéraire avec le temps réel."""
+        """Enrichit la 1re étape transport avec le temps réel sans jamais
+        proposer un départ inatteignable compte tenu du temps de marche."""
+        journeys: list[dict] = snapshot.get("itineraires") or []
         if not journeys:
             return
         primary = journeys[0]
-        first_leg = next(
-            (e for e in primary.get("etapes", []) if e.get("type") == "transit"),
+        etapes = primary.get("etapes") or []
+        first_idx = next(
+            (i for i, e in enumerate(etapes) if e.get("type") == "transit"),
             None,
         )
-        if first_leg is None:
+        if first_idx is None:
             return
+        first_leg = etapes[first_idx]
         line = first_leg.get("ligne")
         stop_name = first_leg.get("depart")
         dep_iso = first_leg.get("heure_depart")
@@ -330,6 +334,16 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
         now = datetime.now(planned_dep.tzinfo)
         if (planned_dep - now).total_seconds() > 45 * 60:
             return
+
+        # Temps minimal de marche avant ce 1er transport (marche domicile + éventuelle marche vers station voisine)
+        initial_walk_s = sum(
+            max(0, int(e.get("duree_min") or 0)) * 60
+            for e in etapes[:first_idx]
+            if e.get("type") == "walk"
+        )
+        initial_walk_s = max(initial_walk_s, self.walk_origin * 60)
+        board_margin_s = 30 if initial_walk_s > 0 else 0
+        earliest_catchable = now + timedelta(seconds=initial_walk_s + board_margin_s)
 
         try:
             stop_ids = await self.client.async_get_stop_ids_for_station(
@@ -346,7 +360,8 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.debug("Temps réel indisponible pour itinéraire %s : %s", line, err)
             return
 
-        # Cherche le passage temps réel le plus proche (±5 min de l'horaire théorique)
+        # Ne fait correspondre qu'un passage temps réel RÉELLEMENT atteignable
+        # (évite d'associer un véhicule partant dans 4 min quand on a 6 min de marche).
         best_match = None
         best_gap = 300.0
         for dep in rt_deps:
@@ -355,6 +370,8 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
             try:
                 rt_dt = datetime.fromisoformat(dep["heure"])
             except ValueError:
+                continue
+            if rt_dt < earliest_catchable:
                 continue
             gap = abs((rt_dt - planned_dep).total_seconds())
             if gap <= best_gap:
@@ -373,8 +390,15 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
         primary["retard"] = retard_min if retard_min != 0 else 0
 
         if abs(retard_min) >= 1:
-            # Décale la 1re étape (et l'arrivée globale si trajet direct)
             first_leg["heure_depart"] = rt_dt.isoformat()
+            new_leave = max(
+                now,
+                rt_dt - timedelta(seconds=initial_walk_s + board_margin_s),
+            )
+            primary["depart_conseille"] = new_leave.isoformat()
+            primary["attente_min"] = max(
+                0, round((new_leave - now).total_seconds() / 60)
+            )
             try:
                 arr_leg = datetime.fromisoformat(first_leg["heure_arrivee"])
                 first_leg["heure_arrivee"] = (
@@ -409,7 +433,7 @@ class TCLRouteCoordinator(DataUpdateCoordinator[dict]):
                     lines.append(l)
 
         # Temps réel sur le 1er départ + alertes sur toutes les lignes en parallèle
-        tasks: list = [self._async_enrich_first_leg_realtime(journeys)]
+        tasks: list = [self._async_enrich_first_leg_realtime(snapshot)]
         if self.use_alerts and lines:
             tasks.extend(self.client.async_get_alerts(l) for l in lines)
 

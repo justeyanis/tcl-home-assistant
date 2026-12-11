@@ -294,6 +294,7 @@ class TCLRouteArrivalSensor(TCLRouteEntity, SensorEntity):
             "temps_reel": j.get("temps_reel", False) if j else False,
             "retard": j.get("retard") if j else None,
             "itineraires": data.get("itineraires", []),
+            "prochain_direct": data.get("prochain_direct"),
             "scenarios": data.get("scenarios", []),
             ATTR_ALERTS: self.coordinator.alerts,
             "pret": data.get("ready", False),
