@@ -8,6 +8,25 @@ on:
     - cron: "0 6 * * 1"
 
 jobs:
+  tests:
+    name: Tests (Python + Carte JS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests unitaires Python
+        run: python -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Vérification syntaxe & tests cartes Lovelace
+        run: |
+          node --check custom_components/tcl/www/tcl-biv-card.js
+          node --check custom_components/tcl/www/tcl-route-card.js
+          node --test tests/test_card.mjs
+
   hassfest:
     name: hassfest (Home Assistant)
     runs-on: ubuntu-latest

@@ -28,6 +28,7 @@ LINE_REF_TEMPLATE = "ActIV:Line::{line}:SYTRAL"
 
 _NAMESPACES = frozenset({"SYTRAL", "LOC", "TCL"})
 _LONG_FRACTION = re.compile(r"(\.\d{6})\d+")
+_CANCELLED_STATUSES = frozenset({"cancelled", "canceled", "notstopping"})
 
 
 def line_ref(line_code: str) -> str:
@@ -49,11 +50,21 @@ def parse_ref(ref: str | None) -> str | None:
     return ref
 
 
-def parse_time(value: str | None) -> datetime | None:
-    """Horodatage SIRI -> datetime aware (None si absent ou sentinelle)."""
-    if not value or not isinstance(value, str):
+def _value(node: Any) -> str | None:
+    """Déballe le format SIRI {"value": x} (tolère une valeur nue)."""
+    if isinstance(node, dict):
+        node = node.get("value")
+    if node is None:
         return None
-    text = value.strip()
+    return str(node)
+
+
+def parse_time(value: Any) -> datetime | None:
+    """Horodatage SIRI -> datetime aware (None si absent ou sentinelle)."""
+    text = _value(value)
+    if not text:
+        return None
+    text = text.strip()
     if text.startswith("0001-01-01"):
         return None
     text = _LONG_FRACTION.sub(r"\1", text)
@@ -64,15 +75,6 @@ def parse_time(value: str | None) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def _value(node: Any) -> str | None:
-    """Déballe le format SIRI {"value": x} (tolère une valeur nue)."""
-    if isinstance(node, dict):
-        node = node.get("value")
-    if node is None:
-        return None
-    return str(node)
 
 
 def _as_list(node: Any) -> list:
@@ -115,9 +117,10 @@ def parse_estimated_calls(
 ) -> list[dict]:
     """Passages aux arrêts demandés, extraits d'un payload estimated-timetables.
 
-    Chaque élément : {ligne, arret, destination_id, sens, course, theorique,
-    estime, annule}. `estime` vaut None quand le SAE n'a pas (encore)
-    d'estimation pour ce passage : il reste alors purement théorique.
+    Chaque élément : {ligne, arret, destination_id, destination_nom, sens,
+    course, theorique, estime, annule}. `estime` vaut None quand le SAE n'a
+    pas (encore) d'estimation pour ce passage : il reste alors purement
+    théorique.
     """
     wanted = {str(s) for s in stop_ids}
     target = line_code.strip().upper() if line_code else None
@@ -153,7 +156,8 @@ def parse_estimated_calls(
             display = _value(
                 (_as_list(call.get("DestinationDisplay")) or [None])[0]
             )
-            status = (_value(call.get("DepartureStatus")) or "").lower()
+            dep_status = (_value(call.get("DepartureStatus")) or "").lower()
+            arr_status = (_value(call.get("ArrivalStatus")) or "").lower()
             calls.append(
                 {
                     "ligne": line,
@@ -168,7 +172,8 @@ def parse_estimated_calls(
                     "estime": expected,
                     "annule": journey_cancelled
                     or bool(call.get("Cancellation"))
-                    or status in ("cancelled", "canceled"),
+                    or dep_status in _CANCELLED_STATUSES
+                    or arr_status in _CANCELLED_STATUSES,
                 }
             )
     calls.sort(key=lambda c: c["estime"] or c["theorique"])

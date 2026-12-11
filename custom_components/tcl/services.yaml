@@ -1,0 +1,69 @@
+refresh:
+  fields:
+    entity_id:
+      required: false
+      selector:
+        entity:
+          integration: tcl
+          multiple: true
+
+plan_route:
+  fields:
+    origin:
+      required: true
+      example: "Debourg"
+      selector:
+        text:
+    destination:
+      required: true
+      example: "Gare Part-Dieu Vivier Merle"
+      selector:
+        text:
+    depart_in_minutes:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 1
+          unit_of_measurement: min
+    depart_at:
+      required: false
+      example: "18:15"
+      selector:
+        text:
+    walk_origin:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+    walk_destination:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+    max_transfers:
+      required: false
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 4
+          step: 1
+    count:
+      required: false
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 6
+          step: 1

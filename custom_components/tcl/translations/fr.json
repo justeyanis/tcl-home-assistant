@@ -9,6 +9,25 @@
           "password": "Mot de passe"
         }
       },
+      "entry_type": {
+        "title": "Que souhaitez-vous ajouter ?",
+        "menu_options": {
+          "mode": "Arrêt / Ligne (prochains passages façon BIV)",
+          "route": "Itinéraire (calculateur trajet A → B)"
+        }
+      },
+      "route": {
+        "title": "Itinéraire TCL (A → B)",
+        "description": "Calcule automatiquement votre heure d'arrivée si vous partez maintenant ou dans +X minutes (moteur local sur horaires TCL + temps réel et alertes).",
+        "data": {
+          "origin": "Station de départ",
+          "destination": "Station d'arrivée",
+          "route_name": "Nom du trajet (ex. Maison → Bureau)",
+          "walk_origin": "Marche avant la station de départ (min)",
+          "walk_destination": "Marche après la station d'arrivée (min)",
+          "max_transfers": "Correspondances maximales"
+        }
+      },
       "mode": {
         "title": "Mode de transport",
         "data": {
@@ -28,11 +47,42 @@
         }
       },
       "direction": {
-        "title": "Direction",
+        "title": "Direction et options",
         "description": "Directions observées en ce moment sur cet arrêt. Si la liste est vide (la nuit par exemple), choisissez « Toutes les directions ».",
         "data": {
           "direction": "Direction",
-          "departure_count": "Nombre de départs (entités créées)"
+          "departure_count": "Nombre de départs (entités créées)",
+          "walk_time": "Temps de marche jusqu'à l'arrêt (0 = désactivé)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Ré-authentification data.grandlyon.com",
+        "description": "Vos identifiants data.grandlyon.com ont été refusés. Saisissez vos nouveaux identifiants (toutes vos entrées TCL associées à ce compte seront mises à jour).",
+        "data": {
+          "username": "Identifiant (e-mail)",
+          "password": "Mot de passe"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigurer l'entrée TCL",
+        "menu_options": {
+          "reconfigure_stop": "Modifier la ligne, la station ou la direction",
+          "reconfigure_auth": "Modifier les identifiants data.grandlyon.com"
+        }
+      },
+      "reconfigure_route_menu": {
+        "title": "Reconfigurer l'itinéraire TCL",
+        "menu_options": {
+          "reconfigure_route": "Modifier les stations ou temps de marche",
+          "reconfigure_auth": "Modifier les identifiants data.grandlyon.com"
+        }
+      },
+      "reconfigure_auth": {
+        "title": "Identifiants data.grandlyon.com",
+        "description": "Met à jour les identifiants sur toutes vos entrées TCL utilisant ce compte.",
+        "data": {
+          "username": "Identifiant (e-mail)",
+          "password": "Mot de passe"
         }
       }
     },
@@ -40,10 +90,14 @@
       "invalid_auth": "Identifiants invalides",
       "cannot_connect": "Impossible de contacter data.grandlyon.com",
       "no_lines": "Aucune ligne trouvée pour ce mode",
-      "no_stations": "Aucune station trouvée pour cette ligne"
+      "no_stations": "Aucune station trouvée pour cette ligne",
+      "same_station": "La station de départ et la station d'arrivée doivent être différentes",
+      "already_configured": "Cette configuration existe déjà"
     },
     "abort": {
-      "already_configured": "Cette ligne/station/direction est déjà configurée"
+      "already_configured": "Cette configuration existe déjà",
+      "reauth_successful": "Identifiants mis à jour avec succès",
+      "reconfigure_successful": "Configuration mise à jour avec succès"
     }
   },
   "options": {
@@ -55,10 +109,25 @@
           "direction": "Direction",
           "scan_interval": "Intervalle de rafraîchissement (secondes)",
           "departure_count": "Nombre de départs (entités créées)",
+          "walk_time": "Temps de marche jusqu'à l'arrêt (0 = désactivé)",
           "realtime_siri": "Temps réel étendu (flux SIRI : tous les passages suivis, retards, suppressions)",
           "traffic_alerts": "Alertes trafic de la ligne (capteur « Perturbation » + bandeau sur la carte)"
         }
+      },
+      "route_options": {
+        "title": "Options de l'itinéraire TCL",
+        "data": {
+          "route_name": "Nom du trajet",
+          "walk_origin": "Marche avant la station de départ (min)",
+          "walk_destination": "Marche après la station d'arrivée (min)",
+          "max_transfers": "Correspondances maximales",
+          "scan_interval": "Intervalle de rafraîchissement (secondes)",
+          "traffic_alerts": "Alertes trafic sur les lignes du trajet"
+        }
       }
+    },
+    "error": {
+      "already_configured": "Une autre entrée suit déjà cette ligne/station/direction"
     }
   },
   "selector": {
@@ -75,11 +144,70 @@
     "sensor": {
       "next_departure": {
         "name": "Prochain départ"
+      },
+      "leave_time": {
+        "name": "Départ maison"
+      },
+      "route_arrival": {
+        "name": "Arrivée estimée"
+      },
+      "route_duration": {
+        "name": "Durée du trajet"
       }
     },
     "binary_sensor": {
       "disruption": {
         "name": "Perturbation"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Rafraîchir les passages",
+      "description": "Force la mise à jour immédiate des prochains départs, itinéraires et alertes trafic TCL.",
+      "fields": {
+        "entity_id": {
+          "name": "Entités",
+          "description": "Entités TCL à rafraîchir (vide = toutes les entrées TCL)."
+        }
+      }
+    },
+    "plan_route": {
+      "name": "Calculer un itinéraire TCL",
+      "description": "Calcule les prochains itinéraires entre deux stations TCL pour un départ maintenant, dans X minutes ou à une heure donnée.",
+      "fields": {
+        "origin": {
+          "name": "Station de départ",
+          "description": "Nom de la station TCL de départ (ex. Debourg)."
+        },
+        "destination": {
+          "name": "Station d'arrivée",
+          "description": "Nom de la station TCL d'arrivée (ex. Gare Part-Dieu Vivier Merle)."
+        },
+        "depart_in_minutes": {
+          "name": "Départ dans (minutes)",
+          "description": "Décalage en minutes par rapport à maintenant (0 = maintenant)."
+        },
+        "depart_at": {
+          "name": "Heure de départ (HH:MM)",
+          "description": "Heure précise de départ (prioritaire sur le décalage en minutes)."
+        },
+        "walk_origin": {
+          "name": "Marche au départ",
+          "description": "Temps de marche en minutes jusqu'à la station de départ."
+        },
+        "walk_destination": {
+          "name": "Marche à l'arrivée",
+          "description": "Temps de marche en minutes après la station d'arrivée."
+        },
+        "max_transfers": {
+          "name": "Correspondances max",
+          "description": "Nombre maximal de correspondances autorisées (0 à 4)."
+        },
+        "count": {
+          "name": "Nombre de propositions",
+          "description": "Nombre d'itinéraires successifs à retourner (1 à 6)."
+        }
       }
     }
   }

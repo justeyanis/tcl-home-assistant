@@ -9,6 +9,25 @@
           "password": "Password"
         }
       },
+      "entry_type": {
+        "title": "What would you like to add?",
+        "menu_options": {
+          "mode": "Stop / Line (BIV live departures)",
+          "route": "Itinerary (A → B route planner)"
+        }
+      },
+      "route": {
+        "title": "TCL Itinerary (A → B)",
+        "description": "Automatically calculates your arrival time if you leave now or in +X minutes (local routing on TCL schedules + real time and alerts).",
+        "data": {
+          "origin": "Origin station",
+          "destination": "Destination station",
+          "route_name": "Trip name (e.g. Home → Work)",
+          "walk_origin": "Walk before origin station (min)",
+          "walk_destination": "Walk after destination station (min)",
+          "max_transfers": "Maximum transfers"
+        }
+      },
       "mode": {
         "title": "Transport mode",
         "data": {
@@ -28,11 +47,42 @@
         }
       },
       "direction": {
-        "title": "Direction",
+        "title": "Direction & options",
         "description": "Directions currently observed at this stop. If empty (at night), pick \"All directions\".",
         "data": {
           "direction": "Direction",
-          "departure_count": "Number of departures (entities created)"
+          "departure_count": "Number of departures (entities created)",
+          "walk_time": "Walking time to the stop (0 = disabled)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate data.grandlyon.com",
+        "description": "Your data.grandlyon.com credentials were rejected. Enter your updated credentials (all TCL entries using this account will be updated).",
+        "data": {
+          "username": "Username (e-mail)",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure TCL entry",
+        "menu_options": {
+          "reconfigure_stop": "Change line, station, or direction",
+          "reconfigure_auth": "Update data.grandlyon.com credentials"
+        }
+      },
+      "reconfigure_route_menu": {
+        "title": "Reconfigure TCL itinerary",
+        "menu_options": {
+          "reconfigure_route": "Change stations or walking times",
+          "reconfigure_auth": "Update data.grandlyon.com credentials"
+        }
+      },
+      "reconfigure_auth": {
+        "title": "data.grandlyon.com credentials",
+        "description": "Updates credentials on all TCL entries using this account.",
+        "data": {
+          "username": "Username (e-mail)",
+          "password": "Password"
         }
       }
     },
@@ -40,10 +90,14 @@
       "invalid_auth": "Invalid credentials",
       "cannot_connect": "Cannot reach data.grandlyon.com",
       "no_lines": "No line found for this mode",
-      "no_stations": "No station found for this line"
+      "no_stations": "No station found for this line",
+      "same_station": "Origin and destination stations must be different",
+      "already_configured": "This configuration already exists"
     },
     "abort": {
-      "already_configured": "This line/station/direction is already configured"
+      "already_configured": "This configuration already exists",
+      "reauth_successful": "Credentials updated successfully",
+      "reconfigure_successful": "Configuration updated successfully"
     }
   },
   "options": {
@@ -55,10 +109,25 @@
           "direction": "Direction",
           "scan_interval": "Refresh interval (seconds)",
           "departure_count": "Number of departures (entities created)",
+          "walk_time": "Walking time to the stop (0 = disabled)",
           "realtime_siri": "Extended real time (SIRI feed: every tracked trip, delays, cancellations)",
           "traffic_alerts": "Line traffic alerts (\"Disruption\" sensor + banner on the card)"
         }
+      },
+      "route_options": {
+        "title": "TCL itinerary options",
+        "data": {
+          "route_name": "Trip name",
+          "walk_origin": "Walk before origin station (min)",
+          "walk_destination": "Walk after destination station (min)",
+          "max_transfers": "Maximum transfers",
+          "scan_interval": "Refresh interval (seconds)",
+          "traffic_alerts": "Traffic alerts for lines used on this trip"
+        }
       }
+    },
+    "error": {
+      "already_configured": "Another entry already tracks this line/station/direction"
     }
   },
   "selector": {
@@ -75,11 +144,70 @@
     "sensor": {
       "next_departure": {
         "name": "Next departure"
+      },
+      "leave_time": {
+        "name": "Leave at"
+      },
+      "route_arrival": {
+        "name": "Estimated arrival"
+      },
+      "route_duration": {
+        "name": "Trip duration"
       }
     },
     "binary_sensor": {
       "disruption": {
         "name": "Disruption"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh departures",
+      "description": "Immediately refresh TCL upcoming departures, itineraries, and traffic alerts.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "TCL entities to refresh (empty = all TCL entries)."
+        }
+      }
+    },
+    "plan_route": {
+      "name": "Plan a TCL itinerary",
+      "description": "Calculate upcoming itineraries between two TCL stations leaving now, in X minutes, or at a specific time.",
+      "fields": {
+        "origin": {
+          "name": "Origin station",
+          "description": "Origin TCL station name (e.g. Debourg)."
+        },
+        "destination": {
+          "name": "Destination station",
+          "description": "Destination TCL station name (e.g. Gare Part-Dieu Vivier Merle)."
+        },
+        "depart_in_minutes": {
+          "name": "Depart in (minutes)",
+          "description": "Offset in minutes from now (0 = leave now)."
+        },
+        "depart_at": {
+          "name": "Departure time (HH:MM)",
+          "description": "Exact departure time (overrides depart_in_minutes)."
+        },
+        "walk_origin": {
+          "name": "Origin walk",
+          "description": "Walking time in minutes to the origin station."
+        },
+        "walk_destination": {
+          "name": "Destination walk",
+          "description": "Walking time in minutes after the destination station."
+        },
+        "max_transfers": {
+          "name": "Max transfers",
+          "description": "Maximum allowed transfers (0 to 4)."
+        },
+        "count": {
+          "name": "Result count",
+          "description": "Number of consecutive itineraries to return (1 to 6)."
+        }
       }
     }
   }

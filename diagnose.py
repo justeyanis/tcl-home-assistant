@@ -42,6 +42,13 @@ _ABBREVIATIONS = {
     "cat": "cathedrale",
     "princ": "principale",
     "gde": "grande",
+    "gd": "grand",
+    "av": "avenue",
+    "bd": "boulevard",
+    "pl": "place",
+    "rte": "route",
+    "lyc": "lycee",
+    "univ": "universite",
 }
 
 
