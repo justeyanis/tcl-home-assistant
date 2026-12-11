@@ -24,12 +24,21 @@
 
 "use strict";
 
-const CARD_VERSION = "4.0.1";
+const CARD_VERSION = "4.0.2";
 console.info(
   `%c TCL-BIV-CARD %c v${CARD_VERSION} `,
   "background:#F8C300;color:#111;font-weight:700;border-radius:3px 0 0 3px",
   "background:#0a0a0a;color:#39e639;font-weight:700;border-radius:0 3px 3px 0"
 );
+
+if (typeof document !== "undefined" && document.head && !document.getElementById("tcl-inter-font")) {
+  const link = document.createElement("link");
+  link.id = "tcl-inter-font";
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap";
+  document.head.appendChild(link);
+}
 
 /* ────────────────────────── Constantes ────────────────────────── */
 
@@ -1086,28 +1095,32 @@ class TclBivCard extends HTMLElement {
 /* ────────────────────────── Styles ────────────────────────── */
 
 const CSS = `
-  :host { display: block; }
-  ha-card { overflow: hidden; }
-  .empty { padding: 16px; opacity: .85; line-height: 1.4; }
-  .card-title { font-size: 1.1em; margin: 12px 16px 0; }
+  :host { display: block; --tcl-ui-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  ha-card { overflow: hidden; font-family: var(--tcl-ui-font); }
+  .empty { padding: 16px; color: var(--secondary-text-color); line-height: 1.4; font-size: 13.5px; }
+  .card-title { font-size: 15px; font-weight: 700; letter-spacing: -.01em; margin: 14px 16px 0; }
   select {
-    margin: 12px 16px 4px; padding: 6px 10px; border-radius: 6px;
+    margin: 12px 16px 4px; padding: 6px 10px; border-radius: 8px;
     background: var(--secondary-background-color); color: var(--primary-text-color);
-    border: 1px solid var(--divider-color); font-size: .95em;
+    border: 1px solid var(--divider-color); font: 500 13px/1.2 var(--tcl-ui-font);
     max-width: calc(100% - 32px);
   }
   .station-pills {
     display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px 0;
   }
   .pill {
-    padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--divider-color, #444);
-    background: var(--secondary-background-color, #222);
-    color: var(--primary-text-color, #eee); cursor: pointer;
+    padding: 5px 11px; border-radius: 999px; font: 600 12px/1.2 var(--tcl-ui-font);
+    border: 1px solid var(--divider-color);
+    background: color-mix(in srgb, var(--primary-text-color, #111) 5%, transparent);
+    color: var(--secondary-text-color); cursor: pointer;
     transition: background .15s ease, color .15s ease, border-color .15s ease;
   }
-  .pill:hover { border-color: #f2c200; }
-  .pill.active { background: #f2c200; color: #111; border-color: #f2c200; }
+  .pill:hover { color: var(--primary-text-color); }
+  .pill.active {
+    background: var(--primary-text-color);
+    color: var(--ha-card-background, var(--card-background-color, #fff));
+    border-color: transparent;
+  }
 
   .biv {
     margin: 12px 16px 16px; border-radius: 14px; overflow: hidden;
@@ -1719,8 +1732,8 @@ class TclBivCardEditor extends HTMLElement {
 
 const ED_CSS = `
   .ed { display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 12px;
-        color: var(--primary-text-color, #ddd); font-size: 14px;
-        font-family: Arial, Helvetica, sans-serif; }
+        color: var(--primary-text-color); font-size: 14px;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   details { border: 1px solid var(--divider-color, #444); border-radius: 10px;
             overflow: hidden; background: var(--card-background-color, transparent); }
   summary { padding: 10px 12px; font-weight: 700; font-size: 12px;

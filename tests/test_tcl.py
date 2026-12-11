@@ -758,7 +758,7 @@ class TestManifestAndTranslations(unittest.TestCase):
         base = ROOT / "custom_components" / "tcl"
         manifest = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["domain"], "tcl")
-        self.assertEqual(manifest["version"], "4.0.1")
+        self.assertEqual(manifest["version"], "4.0.2")
         # hassfest exige : domain, name, puis ordre alphabétique
         keys = list(manifest.keys())
         self.assertEqual(keys[:2], ["domain", "name"])

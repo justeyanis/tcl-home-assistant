@@ -1,23 +1,37 @@
 /**
  * ╔══════════════════════════════════════════════════════════════════╗
- * ║  tcl-route-card — Calculateur d'itinéraire TCL (Lyon)   v4.0.0   ║
+ * ║  tcl-route-card — Calculateur d'itinéraire TCL (Lyon)   v4.0.2   ║
  * ╚══════════════════════════════════════════════════════════════════╝
  *
  * Affiche l'heure d'arrivée estimée à une destination TCL si l'on part
  * Maintenant ou dans +X minutes (+5, +10, +15, +30, +1 h, ou curseur libre
  * jusqu'à +2 h via le service local `tcl.plan_route`).
  *
- * Servie et enregistrée automatiquement par l'intégration TCL Lyon.
+ * Design natif Home Assistant (clair & sombre), police Inter,
+ * pictogrammes officiels TCL (tcl.fr) avec repli pastille colorée.
  */
 
 "use strict";
 
-const ROUTE_CARD_VERSION = "4.0.1";
+const ROUTE_CARD_VERSION = "4.0.2";
 console.info(
   `%c TCL-ROUTE-CARD %c v${ROUTE_CARD_VERSION} `,
-  "background:#0075BC;color:#fff;font-weight:700;border-radius:3px 0 0 3px",
-  "background:#0a0a0a;color:#39e639;font-weight:700;border-radius:0 3px 3px 0"
+  "background:#E2001A;color:#fff;font-weight:700;border-radius:3px 0 0 3px",
+  "background:#1f2328;color:#fff;font-weight:600;border-radius:0 3px 3px 0"
 );
+
+/* Chargement unique et discret de la police Inter */
+function ensureInterFont() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById("tcl-inter-font")) return;
+  const link = document.createElement("link");
+  link.id = "tcl-inter-font";
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap";
+  document.head.appendChild(link);
+}
+ensureInterFont();
 
 const ROUTE_FALLBACK_COLORS = {
   A: "#E03389", B: "#0075BC", C: "#F59B00", D: "#009E49",
@@ -27,9 +41,15 @@ const ROUTE_FALLBACK_COLORS = {
   T9: "#8C368C", T10: "#8C368C", RX: "#B61B29",
 };
 
+const ROUTE_ICON_URL = (code) =>
+  `https://www.tcl.fr/themes/custom/sytral_theme/img/lignes/${encodeURIComponent(
+    String(code || "").toUpperCase()
+  )}.svg`;
+
 const ROUTE_DEFAULTS = {
   title: "",
   compact: false,
+  line_icon: "official", // official | badge
   default_offset: 0,
   offsets: [0, 5, 10, 15, 30, 60],
   show_offsets: true,
@@ -72,6 +92,20 @@ const rAlertLevel = (a) => {
   return 1;
 };
 
+/** Pictogramme officiel TCL (SVG tcl.fr) avec repli pastille colorée. */
+function routeLineIconHtml(mode, code, color, size = "md") {
+  if (!code) return "";
+  const cls = size === "sm" ? "sm" : "";
+  const badge = `<span class="lbadge ${cls}" style="background:${rEsc(color)}${
+    mode === "official" ? ";display:none" : ""
+  }">${rEsc(code)}</span>`;
+  if (mode !== "official") return badge;
+  return `<img class="licon ${cls}" alt="${rEsc(code)}" referrerpolicy="no-referrer"
+      src="${rEsc(ROUTE_ICON_URL(code))}"
+      onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'"
+    >${badge}`;
+}
+
 const ICON_WALK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor"
   d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6a2.1 2.1 0 0 0-1.7-1c-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7Z"/></svg>`;
 
@@ -81,8 +115,11 @@ const ICON_REFRESH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="cu
 const ICON_ALERT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor"
   d="M12 2 1 21h22L12 2Zm1 15h-2v2h2v-2Zm0-7h-2v5h2v-5Z"/></svg>`;
 
-const ICON_RT = `<svg class="rt" viewBox="0 0 16 16" aria-label="Temps réel"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
-  d="M3 13 A10 10 0 0 1 13 3 M3 8.4 A5.4 5.4 0 0 1 8.4 3"/><circle cx="3.6" cy="12.4" r="2" fill="currentColor"/></svg>`;
+const ICON_CHEVRON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor"
+  d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41Z"/></svg>`;
+
+const ICON_RT = `<svg class="rt-icon" viewBox="0 0 16 16" aria-label="Temps réel"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+  d="M3 13 A10 10 0 0 1 13 3 M3 8.4 A5.4 5.4 0 0 1 8.4 3"/><circle cx="3.6" cy="12.4" r="1.8" fill="currentColor"/></svg>`;
 
 /* ────────────────────────── La carte itinéraire ────────────────────────── */
 
@@ -104,7 +141,7 @@ class TclRouteCard extends HTMLElement {
     this._selectedEntityId = null;
     this._offsetMin = 0;
     this._selectedAltIdx = 0;
-    this._customResult = null; // réponse live de tcl.plan_route pour décalage libre
+    this._customResult = null;
     this._customKey = null;
     this._loadingCustom = false;
     this._alertsOpen = false;
@@ -134,6 +171,7 @@ class TclRouteCard extends HTMLElement {
   }
 
   connectedCallback() {
+    ensureInterFont();
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._scheduleRender();
   }
@@ -215,7 +253,6 @@ class TclRouteCard extends HTMLElement {
     );
   }
 
-  /* Trouve le trajet correspondant à l'offset courant (instantané si pré-calculé) */
   _resolveView(entity) {
     const attrs = entity.attributes || {};
     const itineraries = attrs.itineraires || [];
@@ -232,7 +269,6 @@ class TclRouteCard extends HTMLElement {
       };
     }
 
-    // 1. Scénario pré-calculé exact
     const exactScenario = scenarios.find((s) => Number(s.offset_min) === offset);
     if (exactScenario) {
       return {
@@ -243,7 +279,6 @@ class TclRouteCard extends HTMLElement {
       };
     }
 
-    // 2. Décalage libre déjà calculé via tcl.plan_route
     const key = `${entity.entity_id}|${offset}`;
     if (this._customKey === key && this._customResult) {
       const list = this._customResult.itineraires || [];
@@ -256,7 +291,6 @@ class TclRouteCard extends HTMLElement {
       };
     }
 
-    // 3. Repli temporaire sur le scénario le plus proche pendant le calcul live
     const nearest = scenarios.reduce(
       (best, sc) =>
         !best ||
@@ -295,7 +329,6 @@ class TclRouteCard extends HTMLElement {
       return;
     }
 
-    // Appel live au service local tcl.plan_route (débouncé pour le slider)
     this._loadingCustom = true;
     this._scheduleRender();
     clearTimeout(this._planDeb);
@@ -327,7 +360,7 @@ class TclRouteCard extends HTMLElement {
         this._customResult = resp?.response || resp || null;
       }
     } catch (_err) {
-      // Silencieux : on conserve l'estimation la plus proche
+      // Conserve l'estimation la plus proche
     } finally {
       this._loadingCustom = false;
       this._scheduleRender();
@@ -383,7 +416,7 @@ class TclRouteCard extends HTMLElement {
 
     if (!entities.length) {
       this.shadowRoot.innerHTML = `<style>${ROUTE_CSS}</style>
-        <ha-card><div class="empty">Aucun itinéraire TCL trouvé.<br>
+        <ha-card><div class="empty">Aucun itinéraire TCL configuré.<br>
         Ajoutez une entrée <b>Itinéraire (A → B)</b> dans Paramètres → Appareils et services → TCL Lyon.</div></ha-card>`;
       return;
     }
@@ -394,8 +427,8 @@ class TclRouteCard extends HTMLElement {
     const view = this._resolveView(entity);
     const j = view.journey;
     const alerts = c.show_alerts ? attrs.alertes || [] : [];
+    const iconMode = c.line_icon || "official";
 
-    // Sélecteur multi-destinations si plusieurs itinéraires dans la carte
     const destTabs =
       entities.length > 1
         ? `<div class="dest-tabs">${entities
@@ -410,81 +443,91 @@ class TclRouteCard extends HTMLElement {
             .join("")}</div>`
         : "";
 
-    // Bandeau principal
     const routeName =
       attrs.nom || `${attrs.depart || "?"} → ${attrs.arrivee_station || "?"}`;
     const routeSub = `${attrs.depart || "?"} → ${attrs.arrivee_station || "?"}`;
 
-    // Hero : heure d'arrivée + résumé lignes
+    // Bloc principal (arrivée + durée + chaîne des lignes)
     let heroHtml = "";
     if (!attrs.pret && !j) {
-      heroHtml = `<div class="loading-box">Préparation du calculateur d'itinéraire TCL (téléchargement/indexation des horaires en cours)…</div>`;
+      heroHtml = `<div class="status-box">Préparation des horaires TCL en cours…</div>`;
     } else if (attrs.erreur) {
-      heroHtml = `<div class="loading-box err">${rEsc(attrs.erreur)}</div>`;
+      heroHtml = `<div class="status-box err">${rEsc(attrs.erreur)}</div>`;
     } else if (!j) {
-      heroHtml = `<div class="loading-box">Aucun itinéraire trouvé pour cet horaire.</div>`;
+      heroHtml = `<div class="status-box">Aucun itinéraire disponible pour cet horaire.</div>`;
     } else {
       const arrivalStr = rHhmm(j.arrivee);
       const leaveStr = rHhmm(j.depart_conseille);
       const reqStr = rHhmm(j.depart_demande);
-      const linesHtml = (j.lignes || []).length
-        ? (j.lignes || [])
-            .map((code) => {
-              const leg = (j.etapes || []).find(
-                (e) => e.type === "transit" && e.ligne === code
-              );
-              return `<span class="lpill" style="background:${rEsc(
-                rLineColor(code, leg?.couleur)
-              )}">${rEsc(code)}</span>`;
-            })
-            .join(`<span class="arrow">›</span>`)
-        : `<span class="lpill walk">${ICON_WALK} À pied</span>`;
 
       const transfersLbl =
         j.correspondances === 0
           ? "Direct"
           : j.correspondances === 1
-            ? "1 corresp."
-            : `${j.correspondances} corresp.`;
+            ? "1 correspondance"
+            : `${j.correspondances} correspondances`;
 
       const delayBadge =
         Number(j.retard) >= 2
-          ? `<span class="delay-badge">+${Number(j.retard)} min</span>`
+          ? `<span class="delay-tag">+${Number(j.retard)} min</span>`
           : "";
+      const rtTag = j.temps_reel
+        ? `<span class="rt-tag" title="Recoupé avec le temps réel TCL">${ICON_RT}</span>`
+        : "";
 
-      const rtBadge = j.temps_reel ? ICON_RT : "";
-
-      let leaveInfo = "";
+      let leaveLine = "";
       if (this._offsetMin === 0) {
-        leaveInfo =
+        leaveLine =
           j.attente_min > 0
-            ? `Départ conseillé <b>${leaveStr}</b> <span class="muted">(dans ${j.attente_min} min)</span>`
-            : `Partez <b>maintenant</b> <span class="muted">(${leaveStr})</span>`;
+            ? `Départ conseillé <b>${leaveStr}</b> <span class="muted">· dans ${j.attente_min} min</span>`
+            : `<span class="leave-now">Partir maintenant</span> <span class="muted">(${leaveStr})</span>`;
       } else {
-        leaveInfo = `Départ à <b>${reqStr}</b> (${rFormatOffset(this._offsetMin)}) · conseillé <b>${leaveStr}</b>`;
+        leaveLine = `Départ <b>${reqStr}</b> <span class="muted">(${rFormatOffset(this._offsetMin)})</span> · conseillé <b>${leaveStr}</b>`;
       }
+
+      // Chaîne visuelle des étapes clés (pictos officiels TCL + marche)
+      const chainParts = [];
+      for (const st of j.etapes || []) {
+        if (st.type === "transit") {
+          chainParts.push(
+            routeLineIconHtml(iconMode, st.ligne, rLineColor(st.ligne, st.couleur))
+          );
+        } else if (st.type === "walk" && (st.duree_min || 0) > 0) {
+          chainParts.push(
+            `<span class="walk-chip" title="${rEsc(st.depart)} → ${rEsc(st.arrivee)}">${ICON_WALK}<span>${st.duree_min}</span></span>`
+          );
+        }
+      }
+      const chainHtml = chainParts.length
+        ? `<div class="chain">${chainParts.join('<span class="chain-sep">›</span>')}</div>`
+        : "";
 
       heroHtml = `
         <div class="hero">
-          <div class="hero-left">
-            <div class="hero-kicker">ARRIVÉE ESTIMÉE ${this._loadingCustom ? '<span class="calc-dot">calcul…</span>' : ""}</div>
-            <div class="hero-time">${arrivalStr}${rtBadge}${delayBadge}</div>
-            <div class="hero-sub">${leaveInfo}</div>
+          <div class="hero-main">
+            <div class="hero-label">Arrivée estimée${this._loadingCustom ? ' <span class="calc-tag">calcul…</span>' : ""}</div>
+            <div class="hero-arrival">
+              <span class="arrival-time">${arrivalStr}</span>
+              ${rtTag}
+              ${delayBadge}
+            </div>
+            <div class="hero-leave">${leaveLine}</div>
           </div>
-          <div class="hero-right">
-            <div class="dur-chip">${j.duree_min} min</div>
-            <div class="meta-chip">${transfersLbl}</div>
-            <div class="line-chain">${linesHtml}</div>
+          <div class="hero-meta">
+            <div class="duration">${j.duree_min}<span> min</span></div>
+            <div class="transfers">${transfersLbl}</div>
           </div>
-        </div>`;
+        </div>
+        ${chainHtml}`;
     }
 
-    // Barre « Si je pars... » (pilules + curseur)
-    const offsets = Array.isArray(c.offsets) && c.offsets.length
-      ? c.offsets.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0)
-      : ROUTE_DEFAULTS.offsets;
+    // Barre « Si je pars... »
+    const offsets =
+      Array.isArray(c.offsets) && c.offsets.length
+        ? c.offsets.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0)
+        : ROUTE_DEFAULTS.offsets;
     const pillsHtml = c.show_offsets
-      ? `<div class="offset-pills">${offsets
+      ? `<div class="offset-track">${offsets
           .map(
             (m) =>
               `<button type="button" class="opill ${
@@ -497,80 +540,93 @@ class TclRouteCard extends HTMLElement {
     const targetClock = rHhmm(new Date(Date.now() + this._offsetMin * 60000));
     const sliderHtml = c.show_slider
       ? `<div class="slider-row">
-          <button type="button" class="step-btn" data-delta="-5" title="-5 min">−5</button>
-          <input type="range" class="offset-slider" min="0" max="120" step="5" value="${Math.min(120, this._offsetMin)}">
-          <button type="button" class="step-btn" data-delta="5" title="+5 min">+5</button>
-          <span class="slider-lbl">${
-            this._offsetMin === 0 ? "Maint." : `${targetClock} (+${this._offsetMin}m)`
+          <button type="button" class="step-btn" data-delta="-5" aria-label="Moins 5 minutes">−5</button>
+          <input type="range" class="offset-slider" min="0" max="120" step="5" value="${Math.min(120, this._offsetMin)}" aria-label="Décalage de départ en minutes">
+          <button type="button" class="step-btn" data-delta="5" aria-label="Plus 5 minutes">+5</button>
+          <span class="slider-readout">${
+            this._offsetMin === 0 ? "Maintenant" : `${targetClock} (+${this._offsetMin}m)`
           }</span>
         </div>`
       : "";
 
-    // Étapes détaillées
+    // Timeline verticale des étapes
     const showSteps = c.show_steps && (!c.compact || this._stepsExpanded);
     const stepsHtml =
       j && (j.etapes || []).length
         ? showSteps
-          ? `<div class="steps">${j.etapes
+          ? `<div class="timeline">${j.etapes
               .map((st) => {
                 if (st.type === "walk") {
                   const dist = st.distance_m ? ` · ${st.distance_m} m` : "";
-                  return `<div class="step walk">
-                    <span class="s-icon">${ICON_WALK}</span>
-                    <div class="s-main">
-                      <span class="s-title">Marche ${st.duree_min} min${dist}</span>
-                      <span class="s-sub">${rEsc(st.depart)} → ${rEsc(st.arrivee)}</span>
+                  return `<div class="leg walk">
+                    <div class="leg-times"><span>${rHhmm(st.heure_depart)}</span></div>
+                    <div class="leg-rail"><span class="rail-dot walk"></span><span class="rail-bar walk"></span></div>
+                    <div class="leg-body">
+                      <div class="leg-head">
+                        <span class="walk-inline">${ICON_WALK}</span>
+                        <span class="leg-title">Marche ${st.duree_min} min${dist}</span>
+                      </div>
+                      <div class="leg-sub">${rEsc(st.depart)} → ${rEsc(st.arrivee)}</div>
                     </div>
-                    <span class="s-time">${rHhmm(st.heure_depart)}</span>
                   </div>`;
                 }
+                const color = rLineColor(st.ligne, st.couleur);
                 const stopWord = st.arrets > 1 ? "arrêts" : "arrêt";
                 const ret =
                   Number(st.retard) >= 2
-                    ? `<span class="s-delay">+${Number(st.retard)}</span>`
+                    ? `<span class="delay-tag sm">+${Number(st.retard)}</span>`
                     : "";
-                return `<div class="step transit">
-                  <span class="s-badge" style="background:${rEsc(
-                    rLineColor(st.ligne, st.couleur)
-                  )}">${rEsc(st.ligne)}</span>
-                  <div class="s-main">
-                    <span class="s-title">${rEsc(st.depart)} → ${rEsc(st.arrivee)}${ret}</span>
-                    <span class="s-sub">Dir. ${rEsc(st.direction)} · ${st.arrets} ${stopWord} · ${st.duree_min} min</span>
+                return `<div class="leg transit" style="--leg-color:${rEsc(color)}">
+                  <div class="leg-times">
+                    <b>${rHhmm(st.heure_depart)}</b>
+                    <span>${rHhmm(st.heure_arrivee)}</span>
                   </div>
-                  <span class="s-time"><b>${rHhmm(st.heure_depart)}</b><small>${rHhmm(st.heure_arrivee)}</small></span>
+                  <div class="leg-rail">
+                    <span class="rail-dot"></span>
+                    <span class="rail-bar"></span>
+                    <span class="rail-dot end"></span>
+                  </div>
+                  <div class="leg-body">
+                    <div class="leg-head">
+                      ${routeLineIconHtml(iconMode, st.ligne, color, "sm")}
+                      <span class="leg-title">${rEsc(st.depart)} → ${rEsc(st.arrivee)}</span>
+                      ${ret}
+                    </div>
+                    <div class="leg-sub">Direction ${rEsc(st.direction)} · ${st.arrets} ${stopWord} · ${st.duree_min} min</div>
+                  </div>
                 </div>`;
               })
               .join("")}</div>`
-          : `<button type="button" class="expand-steps">Afficher les ${j.etapes.length} étapes ▾</button>`
+          : `<button type="button" class="toggle-steps">Voir les ${j.etapes.length} étapes ${ICON_CHEVRON}</button>`
         : "";
 
-    // Départs suivants (alternatives)
+    // Départs suivants
     const altsHtml =
       c.show_alternatives && view.alternatives.length > 1
         ? `<div class="alts">
-            <span class="alts-lbl">Départs suivants</span>
-            <div class="alts-list">${view.alternatives
+            <div class="alts-title">Départs suivants</div>
+            <div class="alts-row">${view.alternatives
               .slice(0, 4)
               .map(
-                (alt, idx) => `<button type="button" class="alt-chip ${
+                (alt, idx) => `<button type="button" class="alt-btn ${
                   idx === view.selectedIdx ? "active" : ""
                 }" data-alt="${idx}">
-                  <b>${rHhmm(alt.depart_conseille)} → ${rHhmm(alt.arrivee)}</b>
-                  <small>${alt.duree_min} min</small>
+                  <span class="alt-times">${rHhmm(alt.depart_conseille)} → ${rHhmm(alt.arrivee)}</span>
+                  <span class="alt-dur">${alt.duree_min} min</span>
                 </button>`
               )
               .join("")}</div>
           </div>`
         : "";
 
-    // Alertes trafic des lignes empruntées
+    // Alertes trafic sur les lignes du trajet
     let alertsHtml = "";
     if (alerts.length) {
       const maxLvl = Math.max(...alerts.map(rAlertLevel));
       alertsHtml = `<div class="r-alerts sev-${maxLvl} ${this._alertsOpen ? "open" : ""}" role="button" tabindex="0">
-          ${ICON_ALERT}
-          <span class="ra-txt">${alerts.length} alerte${alerts.length > 1 ? "s" : ""} sur le trajet : <b>${rEsc(alerts[0].titre)}</b></span>
-          <span class="ra-chev">▾</span>
+          <span class="ra-icon">${ICON_ALERT}</span>
+          <span class="ra-text">${alerts.length > 1 ? `${alerts.length} alertes · ` : ""}<b>${rEsc(alerts[0].titre)}</b></span>
+          <span class="ra-chev">${ICON_CHEVRON}</span>
         </div>
         ${
           this._alertsOpen
@@ -579,14 +635,9 @@ class TclRouteCard extends HTMLElement {
                   (a) => `<div class="ra-item sev-${rAlertLevel(a)}">
                     <div class="ra-head">
                       ${(a.lignes || [])
-                        .map(
-                          (l) =>
-                            `<span class="lpill sm" style="background:${rEsc(
-                              rLineColor(l)
-                            )}">${rEsc(l)}</span>`
-                        )
+                        .map((l) => routeLineIconHtml(iconMode, l, rLineColor(l), "sm"))
                         .join("")}
-                      <b>${rEsc(a.titre)}</b>
+                      <span class="ra-title">${rEsc(a.titre)}</span>
                     </div>
                     ${a.message && a.message !== a.titre ? `<div class="ra-msg">${rEsc(a.message)}</div>` : ""}
                   </div>`
@@ -598,29 +649,27 @@ class TclRouteCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${ROUTE_CSS}</style>
-      <ha-card>
-        ${c.title ? `<h1 class="card-title">${rEsc(c.title)}</h1>` : ""}
+      <ha-card class="${c.compact ? "is-compact" : ""}">
+        ${c.title ? `<div class="card-title">${rEsc(c.title)}</div>` : ""}
         ${destTabs}
-        <div class="rcard ${c.compact ? "compact" : ""}">
-          <div class="r-header">
-            <div class="r-titles" title="Voir les détails de l'entité">
-              <div class="r-name">${rEsc(routeName)}</div>
-              ${routeName !== routeSub ? `<div class="r-sub">${rEsc(routeSub)}</div>` : ""}
-            </div>
-            ${
-              c.show_refresh
-                ? `<button type="button" class="r-refresh ${
-                    this._refreshing ? "spinning" : ""
-                  }" title="Recalculer maintenant" aria-label="Rafraîchir">${ICON_REFRESH}</button>`
-                : ""
-            }
+        <div class="r-header">
+          <div class="r-titles" title="Afficher les détails de l'entité">
+            <div class="r-name">${rEsc(routeName)}</div>
+            ${routeName !== routeSub ? `<div class="r-sub">${rEsc(routeSub)}</div>` : ""}
           </div>
-          ${heroHtml}
-          ${pillsHtml || sliderHtml ? `<div class="controls">${pillsHtml}${sliderHtml}</div>` : ""}
-          ${stepsHtml}
-          ${altsHtml}
-          ${alertsHtml}
+          ${
+            c.show_refresh
+              ? `<button type="button" class="r-refresh ${
+                  this._refreshing ? "spinning" : ""
+                }" title="Recalculer maintenant" aria-label="Rafraîchir">${ICON_REFRESH}</button>`
+              : ""
+          }
         </div>
+        ${heroHtml}
+        ${pillsHtml || sliderHtml ? `<div class="controls">${pillsHtml}${sliderHtml}</div>` : ""}
+        ${stepsHtml}
+        ${altsHtml}
+        ${alertsHtml}
       </ha-card>`;
 
     this._bindEvents(entity.entity_id);
@@ -655,13 +704,13 @@ class TclRouteCard extends HTMLElement {
     if (slider) {
       slider.addEventListener("input", () => this._setOffset(Number(slider.value)));
     }
-    root.querySelectorAll(".alt-chip").forEach((btn) => {
+    root.querySelectorAll(".alt-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         this._selectedAltIdx = Number(btn.dataset.alt) || 0;
         this._scheduleRender();
       });
     });
-    root.querySelector(".expand-steps")?.addEventListener("click", () => {
+    root.querySelector(".toggle-steps")?.addEventListener("click", () => {
       this._stepsExpanded = !this._stepsExpanded;
       this._scheduleRender();
     });
@@ -672,181 +721,530 @@ class TclRouteCard extends HTMLElement {
   }
 }
 
-/* ────────────────────────── Styles ────────────────────────── */
+/* ────────────────────────── Styles (Clair & Sombre natif HA) ────────────────────────── */
 
 const ROUTE_CSS = `
-  :host { display: block; }
-  ha-card { overflow: hidden; }
-  .empty { padding: 16px; line-height: 1.45; opacity: .85; }
-  .card-title { font-size: 1.1em; margin: 12px 16px 0; }
-  .dest-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px 0; }
-  .dtab {
-    padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
-    border: 1px solid var(--divider-color, #444);
-    background: var(--secondary-background-color, #222);
-    color: var(--primary-text-color, #eee); cursor: pointer;
+  :host {
+    display: block;
+    --tcl-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --tcl-ink: var(--primary-text-color, #1c1e21);
+    --tcl-muted: var(--secondary-text-color, #656d76);
+    --tcl-border: var(--divider-color, rgba(127, 127, 127, .2));
+    --tcl-surface: color-mix(in srgb, var(--tcl-ink) 5%, transparent);
+    --tcl-surface-hover: color-mix(in srgb, var(--tcl-ink) 9%, transparent);
+    --tcl-accent: var(--primary-color, #0075BC);
+    --tcl-brand: #E2001A;
   }
-  .dtab.active { background: #0075BC; color: #fff; border-color: #0075BC; }
 
-  .rcard {
-    margin: 12px 16px 16px; border-radius: 14px; overflow: hidden;
-    background: #13161b; color: #f1f3f5; border: 1px solid rgba(255,255,255,.08);
-    box-shadow: 0 8px 22px rgba(0,0,0,.35);
-    font-family: Arial, Helvetica, sans-serif;
-    container-type: inline-size; container-name: route;
+  ha-card {
+    overflow: hidden;
+    font-family: var(--tcl-font);
+    color: var(--tcl-ink);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    container-type: inline-size;
+    container-name: route;
   }
+
+  .empty, .status-box {
+    padding: 16px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--tcl-muted);
+  }
+  .status-box.err { color: var(--error-color, #d93025); }
+
+  .card-title {
+    padding: 14px 16px 0;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+  }
+
+  /* Onglets multi-destinations */
+  .dest-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px 16px 0;
+  }
+  .dtab {
+    padding: 5px 11px;
+    border-radius: 999px;
+    font: 600 12px/1.2 var(--tcl-font);
+    border: 1px solid var(--tcl-border);
+    background: var(--tcl-surface);
+    color: var(--tcl-muted);
+    cursor: pointer;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .dtab:hover { background: var(--tcl-surface-hover); color: var(--tcl-ink); }
+  .dtab.active {
+    background: var(--tcl-ink);
+    color: var(--ha-card-background, var(--card-background-color, #fff));
+    border-color: transparent;
+  }
+
+  /* En-tête trajet */
   .r-header {
-    display: flex; align-items: center; gap: 10px; padding: 11px 14px;
-    background: linear-gradient(135deg, #1c2430, #141922);
-    border-bottom: 1px solid rgba(255,255,255,.08);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px 10px;
   }
   .r-titles { flex: 1; min-width: 0; cursor: pointer; }
-  .r-name { font-size: 15px; font-weight: 800; letter-spacing: .2px; }
-  .r-sub { font-size: 11.5px; color: #9aa4b2; margin-top: 2px; }
-  .r-refresh {
-    flex: none; width: 30px; height: 30px; border-radius: 50%; border: none;
-    background: rgba(255,255,255,.08); color: #dce3ec; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center;
+  .r-name {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -.015em;
+    color: var(--tcl-ink);
   }
-  .r-refresh:hover { background: rgba(255,255,255,.16); }
-  .r-refresh svg { width: 17px; height: 17px; }
+  .r-sub {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--tcl-muted);
+    margin-top: 1px;
+  }
+  .r-refresh {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--tcl-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background .15s, color .15s;
+  }
+  .r-refresh:hover { background: var(--tcl-surface); color: var(--tcl-ink); }
+  .r-refresh svg { width: 18px; height: 18px; }
   .r-refresh.spinning svg { animation: r-spin .65s linear infinite; }
   @keyframes r-spin { to { transform: rotate(360deg); } }
 
-  .loading-box { padding: 18px 16px; font-size: 13px; color: #b7c0cc; line-height: 1.4; }
-  .loading-box.err { color: #ff7b72; }
-
+  /* Bloc arrivée estimée */
   .hero {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 14px 16px 12px;
-    background: radial-gradient(circle at top right, rgba(0,117,188,.18), transparent 60%);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 16px 12px;
   }
-  .hero-kicker {
-    font-size: 10.5px; font-weight: 800; letter-spacing: .9px; color: #8b98a9;
-    display: flex; align-items: center; gap: 8px;
+  .hero-main { min-width: 0; }
+  .hero-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--tcl-muted);
   }
-  .calc-dot { color: #f2c200; text-transform: none; letter-spacing: 0; }
-  .hero-time {
-    font-size: 38px; font-weight: 800; line-height: 1.05; margin: 3px 0 4px;
-    color: #39e639; text-shadow: 0 0 12px rgba(57,230,57,.28);
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  .calc-tag {
+    margin-left: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--tcl-accent);
   }
-  .rt { width: 16px; height: 16px; color: #39e639; }
-  .delay-badge {
-    font-size: 12px; font-weight: 800; padding: 2px 7px; border-radius: 5px;
-    background: #e5332a; color: #fff; text-shadow: none;
+  .hero-arrival {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 4px;
+    flex-wrap: wrap;
   }
-  .hero-sub { font-size: 12.5px; color: #cdd5df; }
-  .hero-sub .muted { color: #8b98a9; }
+  .arrival-time {
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -.03em;
+    line-height: 1.05;
+    color: var(--tcl-ink);
+  }
+  .rt-tag {
+    display: inline-flex;
+    align-items: center;
+    color: var(--success-color, #16a34a);
+  }
+  .rt-icon { width: 15px; height: 15px; }
+  .delay-tag {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--error-color, #dc2626) 14%, transparent);
+    color: var(--error-color, #dc2626);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .delay-tag.sm { font-size: 10.5px; padding: 1px 5px; }
 
-  .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; }
-  .dur-chip {
-    padding: 4px 10px; border-radius: 8px; background: #f2c200; color: #111;
-    font-size: 15px; font-weight: 800;
+  .hero-leave {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--tcl-ink);
+    line-height: 1.35;
   }
-  .meta-chip { font-size: 11.5px; color: #9aa4b2; font-weight: 600; }
-  .line-chain { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-  .lpill {
-    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-    min-width: 24px; height: 22px; padding: 0 6px; border-radius: 5px;
-    color: #fff; font-size: 12px; font-weight: 800;
+  .hero-leave .muted { color: var(--tcl-muted); font-weight: 400; }
+  .leave-now {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--success-color, #16a34a) 15%, transparent);
+    color: var(--success-color, #15803d);
+    font-weight: 700;
+    font-size: 12px;
   }
-  .lpill.sm { min-width: 20px; height: 18px; font-size: 10px; padding: 0 5px; }
-  .lpill.walk { background: #2d3644; color: #dce3ec; }
-  .lpill.walk svg { width: 13px; height: 13px; }
-  .arrow { color: #6c7786; font-weight: 800; }
+
+  .hero-meta {
+    text-align: right;
+    flex: none;
+  }
+  .duration {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--tcl-ink);
+    line-height: 1.1;
+  }
+  .duration span {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tcl-muted);
+  }
+  .transfers {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--tcl-muted);
+    margin-top: 2px;
+  }
+
+  /* Ruban des lignes (pictos officiels TCL) */
+  .chain {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 16px 12px;
+  }
+  .chain-sep {
+    color: var(--tcl-muted);
+    opacity: .55;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .licon {
+    height: 24px;
+    width: auto;
+    display: inline-block;
+    flex: none;
+    vertical-align: middle;
+  }
+  .licon.sm { height: 20px; }
+  .lbadge {
+    flex: none;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 6px;
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lbadge.sm { min-width: 20px; height: 20px; font-size: 11px; padding: 0 5px; border-radius: 5px; }
+  .walk-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 24px;
+    padding: 0 6px 0 4px;
+    border-radius: 6px;
+    background: var(--tcl-surface);
+    color: var(--tcl-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .walk-chip svg { width: 14px; height: 14px; }
 
   /* Contrôles "Si je pars dans..." */
   .controls {
-    padding: 8px 14px 10px; border-top: 1px solid rgba(255,255,255,.06);
-    background: #0e1116; display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--tcl-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
-  .offset-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+  .offset-track {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--tcl-surface);
+  }
   .opill {
-    flex: 1 0 auto; padding: 5px 8px; border-radius: 7px; font-size: 11.5px;
-    font-weight: 700; border: 1px solid #2a313c; background: #181d25;
-    color: #cdd5df; cursor: pointer; transition: all .15s ease;
+    flex: 1 0 auto;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--tcl-muted);
+    font: 600 12px/1 var(--tcl-font);
+    cursor: pointer;
+    transition: background .15s, color .15s, box-shadow .15s;
   }
-  .opill:hover { border-color: #f2c200; color: #fff; }
-  .opill.active { background: #f2c200; color: #111; border-color: #f2c200; }
+  .opill:hover { color: var(--tcl-ink); }
+  .opill.active {
+    background: var(--ha-card-background, var(--card-background-color, #fff));
+    color: var(--tcl-ink);
+    box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 1px var(--tcl-border);
+  }
 
-  .slider-row { display: flex; align-items: center; gap: 8px; }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .step-btn {
-    width: 30px; height: 26px; border-radius: 6px; border: 1px solid #2a313c;
-    background: #181d25; color: #dce3ec; font-size: 11px; font-weight: 700;
-    cursor: pointer; flex: none;
+    width: 30px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid var(--tcl-border);
+    background: var(--tcl-surface);
+    color: var(--tcl-ink);
+    font: 600 11.5px/1 var(--tcl-font);
+    cursor: pointer;
+    flex: none;
   }
-  .step-btn:hover { border-color: #f2c200; }
-  .offset-slider { flex: 1; accent-color: #f2c200; cursor: pointer; min-width: 0; }
-  .slider-lbl { font-size: 11.5px; color: #9aa4b2; font-weight: 700; min-width: 82px; text-align: right; }
-
-  /* Étapes du trajet */
-  .steps { padding: 8px 14px 10px; border-top: 1px solid rgba(255,255,255,.06);
-           display: flex; flex-direction: column; gap: 7px; }
-  .step { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
-  .s-icon { width: 28px; height: 24px; display: inline-flex; align-items: center;
-            justify-content: center; color: #8b98a9; flex: none; }
-  .s-icon svg { width: 17px; height: 17px; }
-  .s-badge { min-width: 28px; height: 24px; padding: 0 5px; border-radius: 5px;
-             color: #fff; font-weight: 800; font-size: 12px; flex: none;
-             display: inline-flex; align-items: center; justify-content: center; }
-  .s-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .s-title { font-weight: 700; color: #eef2f6; display: flex; align-items: center; gap: 6px; }
-  .s-sub { font-size: 11px; color: #8b98a9; }
-  .s-delay { font-size: 10px; font-weight: 800; padding: 1px 4px; border-radius: 4px;
-             background: #e5332a; color: #fff; }
-  .s-time { flex: none; text-align: right; font-size: 12px; color: #cdd5df;
-            display: flex; flex-direction: column; }
-  .s-time small { font-size: 10.5px; color: #8b98a9; }
-  .expand-steps {
-    width: 100%; padding: 7px; border: none; border-top: 1px solid rgba(255,255,255,.06);
-    background: #10141a; color: #9aa4b2; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  .step-btn:hover { background: var(--tcl-surface-hover); }
+  .offset-slider {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--tcl-accent);
+    cursor: pointer;
+  }
+  .slider-readout {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--tcl-muted);
+    min-width: 82px;
+    text-align: right;
   }
 
-  /* Alternatives */
-  .alts { padding: 8px 14px 10px; border-top: 1px solid rgba(255,255,255,.06);
-          background: #0f1217; }
-  .alts-lbl { display: block; font-size: 10px; font-weight: 800; letter-spacing: .7px;
-              text-transform: uppercase; color: #7e8a9a; margin-bottom: 6px; }
-  .alts-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .alt-chip {
-    display: flex; flex-direction: column; align-items: flex-start;
-    padding: 5px 9px; border-radius: 8px; border: 1px solid #262e39;
-    background: #171c24; color: #dce3ec; cursor: pointer; font-size: 11.5px;
+  /* Timeline verticale des étapes */
+  .timeline {
+    padding: 12px 16px;
+    border-top: 1px solid var(--tcl-border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  .alt-chip small { font-size: 10.5px; color: #8b98a9; }
-  .alt-chip.active { border-color: #39e639; background: rgba(57,230,57,.12); }
+  .leg {
+    display: grid;
+    grid-template-columns: 42px 14px 1fr;
+    gap: 10px;
+    align-items: stretch;
+  }
+  .leg-times {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--tcl-muted);
+    line-height: 1.25;
+  }
+  .leg-times b { font-weight: 700; color: var(--tcl-ink); }
 
-  /* Alertes trajet */
+  .leg-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 3px 0;
+  }
+  .rail-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 2px solid var(--leg-color, var(--tcl-muted));
+    background: var(--ha-card-background, var(--card-background-color, #fff));
+    flex: none;
+    box-sizing: border-box;
+  }
+  .rail-dot.end { background: var(--leg-color, var(--tcl-muted)); }
+  .rail-dot.walk {
+    width: 6px;
+    height: 6px;
+    border: none;
+    background: var(--tcl-muted);
+    opacity: .55;
+  }
+  .rail-bar {
+    flex: 1;
+    width: 3px;
+    min-height: 16px;
+    background: var(--leg-color, var(--tcl-muted));
+    border-radius: 2px;
+    margin: 2px 0;
+  }
+  .rail-bar.walk {
+    width: 0;
+    background: transparent;
+    border-left: 2px dotted var(--tcl-muted);
+    opacity: .45;
+  }
+
+  .leg-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+  }
+  .leg-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .walk-inline {
+    display: inline-flex;
+    color: var(--tcl-muted);
+  }
+  .walk-inline svg { width: 15px; height: 15px; }
+  .leg-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tcl-ink);
+  }
+  .leg-sub {
+    font-size: 11.5px;
+    color: var(--tcl-muted);
+    line-height: 1.3;
+  }
+
+  .toggle-steps {
+    width: 100%;
+    padding: 9px 16px;
+    border: none;
+    border-top: 1px solid var(--tcl-border);
+    background: transparent;
+    color: var(--tcl-muted);
+    font: 600 12px/1 var(--tcl-font);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .toggle-steps:hover { background: var(--tcl-surface); color: var(--tcl-ink); }
+  .toggle-steps svg { width: 16px; height: 16px; }
+
+  /* Départs suivants */
+  .alts {
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--tcl-border);
+  }
+  .alts-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--tcl-muted);
+    margin-bottom: 7px;
+  }
+  .alts-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .alt-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--tcl-border);
+    background: var(--tcl-surface);
+    color: var(--tcl-ink);
+    font-family: var(--tcl-font);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .alt-btn:hover { background: var(--tcl-surface-hover); }
+  .alt-btn.active {
+    border-color: var(--tcl-accent);
+    background: color-mix(in srgb, var(--tcl-accent) 10%, transparent);
+  }
+  .alt-times { font-size: 12px; font-weight: 700; }
+  .alt-dur { font-size: 11px; color: var(--tcl-muted); }
+
+  /* Alertes trafic (adaptées clair & sombre) */
   .r-alerts {
-    --sev: #f2a900; display: flex; align-items: center; gap: 8px;
-    padding: 8px 12px; border-top: 1px solid rgba(255,255,255,.08);
-    background: #191512; color: #ffd479; font-size: 12px; cursor: pointer;
+    --sev: #d97706;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-top: 1px solid var(--tcl-border);
+    background: color-mix(in srgb, var(--sev) 10%, transparent);
+    color: var(--tcl-ink);
+    font-size: 12.5px;
+    cursor: pointer;
   }
-  .r-alerts.sev-0 { --sev: #2f7fd1; color: #9fcbff; background: #101822; }
-  .r-alerts.sev-2 { --sev: #ef6c00; color: #ffba75; background: #22160f; }
-  .r-alerts.sev-3 { --sev: #d6261c; color: #ff8a80; background: #291312; }
-  .r-alerts svg { width: 16px; height: 16px; color: var(--sev); flex: none; }
-  .ra-txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ra-chev { flex: none; transition: transform .2s ease; }
+  .r-alerts.sev-0 { --sev: #2563eb; }
+  .r-alerts.sev-2 { --sev: #ea580c; }
+  .r-alerts.sev-3 { --sev: #dc2626; }
+  .ra-icon { display: inline-flex; color: var(--sev); flex: none; }
+  .ra-icon svg { width: 16px; height: 16px; }
+  .ra-text {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ra-chev {
+    display: inline-flex;
+    color: var(--tcl-muted);
+    transition: transform .2s ease;
+  }
+  .ra-chev svg { width: 18px; height: 18px; }
   .r-alerts.open .ra-chev { transform: rotate(180deg); }
-  .r-alert-list { padding: 8px 12px; background: #121418; display: flex; flex-direction: column; gap: 6px; }
-  .ra-item { padding: 7px 9px; border-radius: 7px; background: #1a1e24;
-             border-left: 3px solid #f2a900; font-size: 12px; }
-  .ra-item.sev-0 { border-left-color: #2f7fd1; }
-  .ra-item.sev-2 { border-left-color: #ef6c00; }
-  .ra-item.sev-3 { border-left-color: #d6261c; }
+
+  .r-alert-list {
+    padding: 8px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--tcl-border);
+  }
+  .ra-item {
+    --sev: #d97706;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--tcl-surface);
+    border-left: 3px solid var(--sev);
+  }
+  .ra-item.sev-0 { --sev: #2563eb; }
+  .ra-item.sev-2 { --sev: #ea580c; }
+  .ra-item.sev-3 { --sev: #dc2626; }
   .ra-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .ra-msg { margin-top: 3px; font-size: 11.5px; color: #b7c0cc; line-height: 1.35; }
+  .ra-title { font-size: 12.5px; font-weight: 600; color: var(--tcl-ink); }
+  .ra-msg {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--tcl-muted);
+  }
 
-  .rcard.compact { margin: 8px 10px 10px; }
-  .rcard.compact .hero { padding: 10px 12px; }
-  .rcard.compact .hero-time { font-size: 30px; }
+  /* Mode compact */
+  ha-card.is-compact .r-header { padding: 10px 14px 6px; }
+  ha-card.is-compact .hero { padding: 0 14px 8px; }
+  ha-card.is-compact .arrival-time { font-size: 28px; }
+  ha-card.is-compact .chain { padding: 0 14px 10px; }
+  ha-card.is-compact .controls { padding: 8px 14px 10px; }
 
-  @container route (max-width: 360px) {
-    .hero { flex-direction: column; align-items: flex-start; }
-    .hero-right { flex-direction: row; align-items: center; width: 100%; justify-content: space-between; }
-    .hero-time { font-size: 32px; }
+  @container route (max-width: 340px) {
+    .hero { flex-direction: column; align-items: flex-start; gap: 6px; }
+    .hero-meta { display: flex; align-items: baseline; gap: 8px; text-align: left; }
+    .arrival-time { font-size: 30px; }
   }
 `;
 
@@ -920,6 +1318,12 @@ class TclRouteCardEditor extends HTMLElement {
         <div class="grid">
           <label>Titre de la carte
             <input type="text" data-k="title" value="${rEsc(c.title)}">
+          </label>
+          <label>Pictogrammes de ligne
+            <select data-k="line_icon">
+              <option value="official" ${c.line_icon === "official" ? "selected" : ""}>Officiels TCL (tcl.fr)</option>
+              <option value="badge" ${c.line_icon === "badge" ? "selected" : ""}>Pastilles colorées</option>
+            </select>
           </label>
           <label>Décalage par défaut (min)
             <input type="number" min="0" max="120" step="5" data-k="default_offset" value="${c.default_offset}">
@@ -998,29 +1402,29 @@ class TclRouteCardEditor extends HTMLElement {
 
 const RED_CSS = `
   .ed { display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 12px;
-        color: var(--primary-text-color, #ddd); font-size: 14px;
-        font-family: Arial, Helvetica, sans-serif; }
-  .sec { font-weight: 700; margin-top: 8px; opacity: .8; text-transform: uppercase;
-         font-size: 11px; letter-spacing: .7px; }
+        color: var(--primary-text-color); font-size: 14px;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .sec { font-weight: 600; margin-top: 8px; color: var(--secondary-text-color);
+         text-transform: uppercase; font-size: 11px; letter-spacing: .6px; }
   .ents { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow-y: auto; }
-  .ent { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
-         border: 1px solid var(--divider-color, #444); border-radius: 8px; cursor: pointer; }
-  .ent b { display: block; font-size: 13px; }
-  .ent small { display: block; opacity: .6; font-size: 11px; }
-  .hint { opacity: .75; font-size: 13px; }
+  .ent { display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+         border: 1px solid var(--divider-color); border-radius: 8px; cursor: pointer; }
+  .ent b { display: block; font-size: 13px; font-weight: 600; }
+  .ent small { display: block; color: var(--secondary-text-color); font-size: 11px; }
+  .hint { color: var(--secondary-text-color); font-size: 13px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .grid label.wide { grid-column: 1 / -1; }
-  input[type=text], input[type=number] {
+  input[type=text], input[type=number], select {
     padding: 8px 10px; border-radius: 8px; font: inherit;
-    background: var(--secondary-background-color, #333);
-    color: var(--primary-text-color, #eee);
-    border: 1px solid var(--divider-color, #555);
+    background: var(--secondary-background-color);
+    color: var(--primary-text-color);
+    border: 1px solid var(--divider-color);
   }
   .toggles { grid-template-columns: 1fr; }
   .tog { flex-direction: row !important; align-items: center; gap: 8px !important;
          font-size: 13px !important; cursor: pointer; }
-  .tog input { width: 18px; height: 18px; accent-color: #F8C300; flex: none; }
+  .tog input { width: 17px; height: 17px; accent-color: var(--primary-color, #0075BC); flex: none; }
 `;
 
 /* ────────────────────────── Enregistrement ────────────────────────── */
@@ -1038,6 +1442,6 @@ if (!window.customCards.some((c) => c.type === "tcl-route-card")) {
     name: "TCL Itinéraire Card",
     preview: true,
     description:
-      "Calculateur d'itinéraire TCL (heure d'arrivée si départ maintenant ou dans +X min, étapes détaillées, correspondances et alertes).",
+      "Calculateur d'itinéraire TCL (heure d'arrivée si départ maintenant ou dans +X min, pictos officiels TCL, clair & sombre).",
   });
 }
